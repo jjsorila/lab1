@@ -1,0 +1,9 @@
+{
+  "name": "inventory-be", "private": true, "type": "module",
+  "scripts": {
+    "start": "node --watch --watch-path=. --watch-path=../.env --env-file=../.env src/server.js",
+    "seed": "node --env-file=../.env src/seeders/cli.js",
+    "setup:db": "node --env-file=../.env src/config/setupDatabase.js"
+  },
+  "dependencies": { "express": "^5.1.0", "sequelize": "^6.37.7", "pg": "^8.16.3", "pg-hstore": "^2.3.4" }
+}

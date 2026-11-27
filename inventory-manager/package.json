@@ -1,0 +1,5 @@
+{
+  "name": "inventory-manager", "private": true, "type": "module",
+  "scripts": { "start": "node --watch --watch-path=. --watch-path=../.env --env-file=../.env src/server.js" },
+  "dependencies": { "express": "^5.1.0" }
+}
