@@ -129,6 +129,19 @@ To prevent small local models from doing mental math on raw JSON arrays and keep
 
 Built with React + Vite + Tailwind CSS in a clean, centered dark-mode chat layout. **No agent names or model names are ever hardcoded in `inventory-fe`**—the header badge is 100% backend-driven so changing root `.env` reflects immediately and Labs 2 & 3 work with zero badge rewrites.
 
+### Frontend Color Palette
+
+Use the user-selected palette throughout the frontend, including the browser theme color and favicon:
+
+| Color | Role | Usage |
+| :--- | :--- | :--- |
+| **Navy `#071B2B`** | Base background | Page, app shell, header, and composer backgrounds; dark text on pale buttons and icons |
+| **Teal `#167D8D`** | Structural and interactive accent | Borders, active status indicator, scrollbars, and tinted message and quick-prompt surfaces |
+| **Pale blue `#B9E4E8`** | Primary accent | Send button, app icon, ready status indicator, links, focus rings, tool traces, and empty-state accents |
+| **Light gray `#EEEEEE`** | Primary text and hover highlight | Headings, message text, input text, and light button hover states |
+
+Define these four colors as shared CSS variables in `inventory-fe/src/styles.css`. Derive muted text, borders, and surface variations with `color-mix()` using this palette. Use navy text on pale buttons and light text on dark surfaces for readability. Keep status labels explicit so color is not the only indication of state.
+
 ### Dynamic Root `.env` Reflection & SSE Status Protocol
 1. **Verified Live Root `.env` Auto-Reload (`inventory-manager` & `inventory-be`):**
    * Start `inventory-manager` with:
@@ -198,7 +211,7 @@ Built with React + Vite + Tailwind CSS in a clean, centered dark-mode chat layou
 | Region / Component | Dimensions & Spacing | Styling & Behavior |
 | :--- | :--- | :--- |
 | **App Shell** | `100dvh` height, `max-width: 960px` centered (`margin: 0 auto`) | Flex column; `border-x` on desktop (`>= 960px`), full-bleed on mobile (`< 768px`) |
-| **Header Bar** | `height: 68px`, `padding: 0 20px`, `gap: 12px` | Sticky top; displays title on left and **dynamic SSE status badge** on right (`Ready` with green dot when idle; pulsing amber/blue dot with `"{Agent} - {Model}"` from SSE while processing; tooltip/subtext shows live `.env` models from `GET /api/health`) |
+| **Header Bar** | `height: 68px`, `padding: 0 20px`, `gap: 12px` | Sticky top; displays title on left and **dynamic SSE status badge** on right (`Ready` with pale blue `#B9E4E8` dot when idle; pulsing teal `#167D8D` dot with `"{Agent} - {Model}"` from SSE while processing; tooltip/subtext shows live `.env` models from `GET /api/health`) |
 | **Message Feed** | `flex: 1`, `overflow-y: auto`, `padding: 20px`, `gap: 16px` | Auto-scrolls to newest message; smooth streaming text updates |
 | **User / Assistant Bubbles** | User `max-w: 72%`, Assistant `max-w: 78%`, `border-radius: 16px` | `14px` body font (`line-height: 1.5`); tool trace pills (`height: 22px`, `font-size: 11px`, `border-radius: 9999px`) sit `8px` below assistant text |
 | **Quick Prompts Bar** | `height: 48px`, `padding: 8px 20px`, `gap: 8px` | Horizontal scrollable row of clickable chip buttons (`height: 30px`, `padding: 0 12px`, `font-size: 12px`) |
