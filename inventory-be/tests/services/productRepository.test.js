@@ -43,6 +43,14 @@ describe('product repository', () => {
   it('summarizes an empty catalog', async () => {
     const { repository } = setup(); expect(await repository.summary()).toEqual({ totalProducts: 0, totalUnits: 0, totalInventoryValue: 0, highestStockItem: null, lowestStockItem: null, mostExpensiveItem: null, cheapestItem: null, outOfStockCount: 0 });
   });
+  it('applies an override threshold in PostgreSQL while excluding zero stock', async () => {
+    const { Product, repository } = setup();
+    await repository.byStatus('low_stock', { threshold: 10, after: 3, limit: 7 });
+    const query = Product.findAll.mock.lastCall[0];
+    expect(query.where[Op.and][0].stock).toEqual({ [Op.gt]: 0, [Op.lte]: 10 });
+    expect(query.limit).toBe(7); expect(query.where[Op.and][1].id[Op.gt]).toBe(3);
+    await repository.byStatus('low_stock', { threshold: 0 }); expect(Product.findAll.mock.lastCall[0].where[Op.and][0].stock[Op.lte]).toBe(0);
+  });
   it('computes full-catalog totals in cents, ranks deterministically and reads a snapshot', async () => {
     const { Product, repository } = setup();
     Product.findAll.mockResolvedValue([row(1, 3, '10.05'), row(2, 0, '99.99'), row(3, 9, '1.01'), row(4, 3, '10.05')]);

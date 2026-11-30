@@ -1,29 +1,53 @@
 import { it, expect, vi } from 'vitest';
 import { createInventoryTools, inventoryToolDefinitions } from '../../src/tools/inventoryTools.js';
-const game = (name, stock, price = 10) => ({ name, stock, price, lowStockThreshold: 5 });
+const game = (name, stock, price = 10) => ({ name, sku: `SKU-${name}`, stock, price, lowStockThreshold: 5 });
 function setup() {
   const inventoryClient = { list: vi.fn(), search: vi.fn(), byStatus: vi.fn(), summary: vi.fn() };
   return { inventoryClient, handlers: createInventoryTools({ inventoryClient }).handlers };
 }
-it('defines all five tools and returns status and missing or ambiguous results', async () => {
-  expect(inventoryToolDefinitions).toHaveLength(5);
+it('defines all seven tool definitions including the compatibility alias and returns status and missing or ambiguous results', async () => {
+  expect(inventoryToolDefinitions).toHaveLength(7);
   const { inventoryClient, handlers } = setup();
   for (const [stock, status] of [[0, 'out_of_stock'], [3, 'low_stock'], [10, 'in_stock']]) {
     inventoryClient.search.mockResolvedValue([game('Game', stock)]); expect(await handlers.get_product_stock({ productName: ' game ' }, {})).toMatchObject({ found: true, product: { status } });
   }
   inventoryClient.search.mockResolvedValue([game('Other', 2)]); expect(await handlers.get_product_stock({ productName: 'oth' }, {})).toMatchObject({ found: true });
-  inventoryClient.search.mockResolvedValue([]); expect(await handlers.get_product_stock({ productName: 'Missing' }, {})).toMatchObject({ found: false, message: expect.stringContaining('not in') });
+  inventoryClient.search.mockResolvedValue([]); expect(await handlers.get_product_stock({ productName: 'Missing' }, {})).toMatchObject({ found: false, message: expect.stringContaining('not found in the inventory database') });
   inventoryClient.search.mockResolvedValue([game('Game A', 2), game('Game B', 3)]);
   expect(await handlers.get_product_stock({ productName: 'Game' }, {})).toMatchObject({ found: false, ambiguous: true, matches: ['Game A', 'Game B'] });
   inventoryClient.search.mockResolvedValue([game('Game A', 2), game('Game', 3)]); expect(await handlers.get_product_stock({ productName: 'Game' }, {})).toMatchObject({ product: { name: 'Game' } });
   for (const productName of [undefined, '', 'a'.repeat(201)]) await expect(handlers.get_product_stock({ productName }, {})).rejects.toThrow('productName');
+});
+it('supports the new catalog alias and optional low-stock thresholds', async () => {
+  const { inventoryClient, handlers } = setup();
+  inventoryClient.list.mockResolvedValue([game('A', 3)]);
+  expect(await handlers.list_all_inventory({}, {})).toEqual(await handlers.list_products({}, {}));
+  inventoryClient.byStatus.mockResolvedValue([game('B', 8)]);
+  const signal = new AbortController().signal;
+  expect(await handlers.get_low_stock_items({ threshold: 10 }, { signal })).toMatchObject({ status: 'low_stock', threshold: 10, products: [{ name: 'B', status: 'in_stock' }] });
+  expect(inventoryClient.byStatus).toHaveBeenLastCalledWith('low_stock', signal, 10);
+  await handlers.get_low_stock_items({}, {}); expect(inventoryClient.byStatus).toHaveBeenLastCalledWith('low_stock', undefined, undefined);
+  for (const threshold of [-1, 1.5, '10', null, 2147483648]) await expect(handlers.get_low_stock_items({ threshold }, {})).rejects.toThrow('threshold');
+});
+it('rejects incomplete data instead of inventing fields or prices', async () => {
+  const { inventoryClient, handlers } = setup();
+  for (const item of [null, {}, { ...game('A', 3), name: '' }, { ...game('A', 3), sku: '' }, { ...game('A', 3), price: NaN }, { ...game('A', 3), price: -1 }, { ...game('A', 3), stock: -1 }, { ...game('A', 3), lowStockThreshold: -1 }]) {
+    inventoryClient.search.mockResolvedValue([item]); await expect(handlers.get_product_stock({ productName: 'A' }, {})).rejects.toThrow('unavailable or incomplete');
+  }
+  inventoryClient.list.mockResolvedValue(null); await expect(handlers.list_all_inventory({}, {})).rejects.toThrow('unavailable');
+  for (const result of [null, {}, { totalProducts: 1, totalUnits: 1, outOfStockCount: 0, totalInventoryValue: -1 }]) {
+    inventoryClient.summary.mockResolvedValue(result); await expect(handlers.get_inventory_summary({}, {})).rejects.toThrow('unavailable');
+  }
+  const summary = { totalProducts: 1, totalUnits: 3, outOfStockCount: 0, totalInventoryValue: 30, highestStockItem: game('A', 3), lowestStockItem: game('A', 3), mostExpensiveItem: game('A', 3), cheapestItem: game('A', 3) };
+  inventoryClient.summary.mockResolvedValue(summary); expect(await handlers.get_inventory_summary({}, {})).toEqual(summary);
+  inventoryClient.summary.mockResolvedValue({ ...summary, cheapestItem: undefined }); await expect(handlers.get_inventory_summary({}, {})).rejects.toThrow('unavailable');
 });
 it('lists products and filters only accepted statuses', async () => {
   const { inventoryClient, handlers } = setup(); inventoryClient.list.mockResolvedValue([game('One', 3)]); inventoryClient.byStatus.mockResolvedValue([]);
   expect(await handlers.list_products({}, {})).toMatchObject({ products: [{ status: 'low_stock' }] });
   expect(await handlers.get_inventory_by_status({ status: 'low_stock' }, {})).toEqual({ status: 'low_stock', products: [] });
   await expect(handlers.get_inventory_by_status({ status: 'unknown' }, {})).rejects.toThrow('Invalid stock');
-  inventoryClient.summary.mockResolvedValue({ totalUnits: 3 }); expect(await handlers.get_inventory_summary({}, {})).toEqual({ totalUnits: 3 });
+  const emptySummary = { totalProducts: 0, totalUnits: 0, totalInventoryValue: 0, outOfStockCount: 0, highestStockItem: null, lowestStockItem: null, mostExpensiveItem: null, cheapestItem: null }; inventoryClient.summary.mockResolvedValue(emptySummary); expect(await handlers.get_inventory_summary({}, {})).toEqual(emptySummary);
 });
 it('computes all comparison pairs and handles ties, missing names and invalid requests', async () => {
   const { inventoryClient, handlers } = setup();

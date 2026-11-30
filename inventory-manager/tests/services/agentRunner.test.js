@@ -60,6 +60,10 @@ describe('agent runner', () => {
     const { ollamaService, tools, run } = setup(); ollamaService.chat.mockResolvedValue(call()); tools.handlers.stock.mockRejectedValue(new Error('database offline'));
     await expect(run()).rejects.toThrow('database offline');
   });
+  it('uses a supplied domain-safe reply without exposing tool-free model content', async () => {
+    const { ollamaService, run } = setup(); ollamaService.chat.mockResolvedValue({ content: 'Invented facts' });
+    expect((await run({ noToolReply: 'Inventory questions only.' })).reply).toBe('Inventory questions only.');
+  });
   it('supplements missing required calls and avoids duplicate calls', async () => {
     const { ollamaService, tools, run } = setup();
     ollamaService.chat.mockResolvedValueOnce(call()).mockResolvedValueOnce({ content: 'ok' });

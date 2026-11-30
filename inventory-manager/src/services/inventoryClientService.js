@@ -23,7 +23,7 @@ export function createInventoryClientService({ fetchImpl = fetch, env = process.
   return {
     list: (signal) => allPages('', signal),
     search: (name, signal) => get(`/search?name=${encodeURIComponent(name)}&limit=100`, signal),
-    byStatus: (status, signal) => allPages(`/status/${encodeURIComponent(status)}`, signal),
+    byStatus: (status, signal, threshold) => allPages(`/status/${encodeURIComponent(status)}${threshold === undefined ? '' : `?threshold=${encodeURIComponent(threshold)}`}`, signal),
     summary: (signal) => get('/summary', signal)
   };
 }

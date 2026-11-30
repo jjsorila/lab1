@@ -1,4 +1,18 @@
-# Lab 1 verification — 2026-11-27
+# Lab 1 verification
+
+## Plan revision — 2026-11-30
+
+Applied the revised `Lab 1 PLAN.md`, preserving the user's renamed plan file and confirmed light-theme preference. No frontend source changes or deep frontend checks were needed for this revision.
+
+- Added `list_all_inventory` and `get_low_stock_items(threshold?)`; retained `list_products` as an alias. Threshold filtering runs in the repository via the existing low-stock endpoint, validates integer bounds, excludes zero stock, and preserves each item's configured stock status.
+- Added request-scoped tool allow-lists, explicit unrelated-topic and supplier boundaries, caller-controlled required status calls, and protection against model overrides of the requested threshold.
+- Updated the role/prompt sections and temperature to 0.05. Simple lookup replies now use one sentence with SKU, count, price, and explicit status. Missing products are explicitly not found in the inventory database; unavailable or incomplete live data returns an unavailable-data reply without presenting partial facts.
+- `npm run test:coverage`: **47 tests passed** across 11 backend test files; **100% statements, branches, functions, and lines** in the measured service scope.
+- Live REST checks passed for catalog, existing statuses, threshold 20, invalid threshold/status combinations, and prompt validation. Weather and supplier-stock questions were declined without any tool calls.
+- Seven real Ollama chat cases passed: simple GTA 6 lookup; low-stock override 20 (including Hogwarts Legacy at 12 units while retaining In Stock status); combined low/out-of-stock; comparison; summary; missing Minecraft; and full catalog. SSE completion, tools, reply chunks, and Ready status were checked. Existing database values remained 45 units / $2459.55.
+- Temporary backend and manager verification servers were closed afterward. No GitHub push was performed for this revision.
+
+## Initial implementation — 2026-11-27
 
 **GATE: OPEN 22 (rounds used up).** The frontend design skill's marketing-layout checks remain open; the requested application layout is retained. Functional verification passed. No design findings were waived or hidden.
 

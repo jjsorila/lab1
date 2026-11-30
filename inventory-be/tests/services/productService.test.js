@@ -11,3 +11,11 @@ it('validates product queries and forwards repository requests', async () => {
   service.byStatus('low_stock', { after: 2 }); expect(productRepository.byStatus).toHaveBeenCalledWith('low_stock', { after: 2, limit: undefined });
   expect(await service.summary()).toEqual({ totalUnits: 3 });
 });
+it('validates optional low-stock threshold overrides before querying', () => {
+  const productRepository = { byStatus: vi.fn() }; const service = createProductService({ productRepository });
+  service.byStatus('low_stock', { threshold: '10', limit: 2 });
+  expect(productRepository.byStatus).toHaveBeenLastCalledWith('low_stock', { threshold: 10, limit: 2, after: 0 });
+  service.byStatus('low_stock'); expect(productRepository.byStatus).toHaveBeenLastCalledWith('low_stock', { limit: undefined, after: 0 });
+  for (const threshold of ['', ' ', -1, 1.5, 'bad', 2147483648, null, [], true]) expect(() => service.byStatus('low_stock', { threshold })).toThrow('threshold');
+  expect(() => service.byStatus('in_stock', { threshold: 3 })).toThrow('only supported');
+});

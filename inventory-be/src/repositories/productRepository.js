@@ -22,9 +22,12 @@ export function createProductRepository({ Product }) {
       return (await Product.findAll({ ...read, where: { name: { [Op.iLike]: `%${escaped}%` } }, order: [['id', 'ASC']], limit: boundedLimit(limit) })).map(dto);
     },
     async findBySku(sku) { return dto(await Product.findOne({ ...read, where: { sku: { [Op.eq]: sku } } })); },
-    async byStatus(status, { limit, after = 0 } = {}) {
+    async byStatus(status, { limit, after = 0, threshold } = {}) {
       if (!Object.hasOwn(filters, status)) throw Object.assign(new Error('Invalid stock status.'), { status: 400 });
-      return (await Product.findAll({ ...read, where: { [Op.and]: [filters[status], { id: { [Op.gt]: after } }] }, order: [['id', 'ASC']], limit: boundedLimit(limit) })).map(dto);
+      const filter = status === 'low_stock' && threshold !== undefined
+        ? { stock: { [Op.gt]: 0, [Op.lte]: threshold } }
+        : filters[status];
+      return (await Product.findAll({ ...read, where: { [Op.and]: [filter, { id: { [Op.gt]: after } }] }, order: [['id', 'ASC']], limit: boundedLimit(limit) })).map(dto);
     },
     async summary() {
       // Keyset pages keep every query bounded. One snapshot prevents inconsistent totals.

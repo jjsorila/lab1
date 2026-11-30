@@ -4,7 +4,7 @@
 
 ## 1. Architecture Overview (Single-Agent Foundation)
 
-Lab 1 establishes the extensible foundation for the **Video Game Retail & Inventory Portal**. A single **Inventory Agent (SLM)** answers internal stock, pricing, status-filtering, comparison, and summary queries by calling deterministic tools backed by PostgreSQL (`inventory_db`) via **Sequelize ORM**.
+Lab 1 establishes the extensible foundation for the **Video Game Retail & Inventory Portal**. A single **Inventory Agent (SLM)** acts as the Inventory Manager assistant, answering questions about product stock, pricing, availability, status filtering, comparisons, and summaries using **only** the provided deterministic tools and their returned data backed by PostgreSQL (`inventory_db`) via **Sequelize ORM**.
 
 ```text
 +-------------------------------------------------------+
@@ -50,7 +50,7 @@ Lab 1 establishes the extensible foundation for the **Video Game Retail & Invent
 ```
 
 ### Model Strategy (Swappable via Root `.env`)
-* **Inventory Agent:** Configured via **`INVENTORY_MODEL`** in the root `./.env` (default: **`llama3.2:3b`**, `temperature: 0.1`, ~2.0 GB).
+* **Inventory Agent:** Configured via **`INVENTORY_MODEL`** in the root `./.env` (default: **`llama3.2:3b`**, `temperature: 0.05`, ~2.0 GB).
 * **Model Swapping:** Swap `INVENTORY_MODEL` to any tool-capable Ollama model (`llama3.1:8b`, `qwen2.5:3b`, `qwen3:1.7b`, `phi4-mini`, etc.) in root `.env` with zero code changes. `ollamaService.js` passes `think: false` when `OLLAMA_DISABLE_THINKING=true` so reasoning models stay fast.
 
 ---
@@ -71,7 +71,7 @@ Lab 1 establishes the extensible foundation for the **Video Game Retail & Invent
   Adding this optional hook in Lab 1 guarantees that Lab 3's `faqAgentService.js` (and any future agent) can short-circuit before Pass 2 while reusing `agentRunner.js` **100% unchanged**.
 * **Strategy Pattern (`inventoryAgentService.js`):** Exposes `{ id: 'inventory_agent', name: 'Inventory Agent', model: process.env.INVENTORY_MODEL, handleQuery(query, history, { onStatus }) }` so Lab 2's Router can invoke it polymorphically and stream its live `name` + `model` badge automatically.
 * **Factory Pattern with DI (`create*Service(deps)`):** Every service accepts injected dependencies (`ollamaService`, `inventoryClient`, `productRepository`, `model`) for isolated Vitest unit tests.
-* **Prompt Builder Pattern (`inventoryAgent/prompt.js`):** Exports `buildInventorySystemPrompt()` with clearly separated `ROLE`, `TOOL_RULES`, `GROUNDING_RULES`, and `OUTPUT_FORMAT` sections.
+* **Prompt Builder Pattern (`inventoryAgent/prompt.js`):** Exports `buildInventorySystemPrompt()` with clearly separated `ROLE`, `GUARDRAILS_AND_RULES`, and `TOOL_ROUTING` sections.
 
 ---
 
@@ -103,25 +103,38 @@ To prevent small local models from doing mental math on raw JSON arrays and keep
 * `GET /api/products/summary` — Pre-computed `totalProducts`, `totalUnits`, `totalInventoryValue` (rounded to 2 decimals via `Number`), `highestStockItem`, `lowestStockItem`, `mostExpensiveItem`, `cheapestItem`, and `outOfStockCount`.
 
 ### Inventory Agent Tools (`inventory-manager/src/tools/inventoryTools.js`)
-1. **`get_product_stock(productName)`** — Single-item stock, price, and status lookup.
-2. **`list_products()`** — Lists every item in the internal catalog with stock levels and prices.
-3. **`get_inventory_by_status(status)`** — Filters items by `'in_stock' | 'low_stock' | 'out_of_stock'`.
-4. **`compare_inventory_products(productNames)`** — Compares 2+ products side-by-side with pre-computed `higherStock`, `lowerPrice`, `stockDifference`, and `priceDifference`.
-5. **`get_inventory_summary()`** — Returns pre-computed totals, rankings (highest/lowest stock, most/least expensive), and out-of-stock counts.
+1. **`get_product_stock(productName)`** — Specific product lookup returning SKU, stock count, unit price, and In Stock / Low Stock / Out of Stock status.
+2. **`list_all_inventory()`** (backed by `GET /api/products`, aliased/paired with `list_products` as needed) — Lists every item in the internal catalog with SKU, stock levels, and prices.
+3. **`get_low_stock_items(threshold?)`** (backed by `GET /api/products/status/low_stock`, supporting optional `threshold` override) — Returns positive-stock low-stock items (`stock > 0` and `stock <= lowStockThreshold`, or `stock <= threshold` when overridden); out-of-stock items remain separate.
+4. **`get_inventory_by_status(status)`** — Filters items by `'in_stock' | 'low_stock' | 'out_of_stock'`.
+5. **`compare_inventory_products(productNames)`** — Compares 2+ products side-by-side with pre-computed `higherStock`, `lowerPrice`, `stockDifference`, and `priceDifference`.
+6. **`get_inventory_summary()`** — Returns pre-computed totals, rankings (highest/lowest stock, most/least expensive), and out-of-stock counts.
 
 ---
 
-## 4. Rules & Guardrails (Anti-Hallucination)
+## 4. Rules & Guardrails (Anti-Hallucination & Tool Routing)
 
-### Prompt Rules (`inventoryAgent/prompt.js`)
-* **Mandatory Tool-First Execution:** Never answer stock, price, comparison, or ranking questions from memory; always invoke the matching tool first.
-* **Zero Mental Math:** Always report the pre-computed `higherStock`, `lowerPrice`, `totalUnits`, and `highestStockItem` fields returned by tools without recalculating.
-* **Explicit Zero-Stock Reporting:** Report `0` units clearly as **Out of Stock**; never output raw JSON.
+### System Role & Guardrails (`inventoryAgent/prompt.js`)
+You are the Inventory Manager assistant. Answer questions about product stock, pricing, and availability using **ONLY** the provided tools and their returned data.
+
+#### Guardrails & Rules
+1. **Tool-First Grounding:** Never guess, estimate, or answer stock, price, SKU, comparison, or ranking questions from memory. Always call the matching tool first.
+2. **Domain & Supplier Boundaries:** Only answer inventory-related questions; for unrelated topics (such as trivia, weather, coding, or history), politely decline without calling any tools. Internal store inventory reflects store stock and store prices only—never treat store records as supplier stock or wholesale availability.
+3. **Specific Item Lookup (No Unrequested Catalog Dump):** When asked about a specific item, query that item first and explicitly state whether it is **not found in the inventory database**, **Out of Stock (0 units)**, or **in stock**. Do not silently substitute a list of other products or catalog items.
+4. **Pre-Computed Values & Error Handling:** Do not perform mental math or recalculate metrics. Report pre-computed fields returned by tools (such as `higherStock`, `lowerPrice`, `totalUnits`, or `highestStockItem`) as provided. If a tool fails, times out, or lacks data, state that live inventory data is unavailable rather than guessing.
+5. **Clear, Concise Formatting:** Never output raw JSON. Keep responses concise and factual (`temperature: 0.05`)—using a single plain-prose sentence for simple lookups, and a short lead-in with a compact list only when comparing or ranking multiple items. Include key details (item name, SKU, stock count, unit price, and In Stock / Out of Stock status) clearly without clutter.
+
+#### Tool Routing
+* **Specific product lookup:** Call `get_product_stock` with the product name.
+* **Full inventory listing:** Call `list_all_inventory` when asked for all available products or everything in inventory.
+* **Low-stock items:** Call `get_low_stock_items` (with `threshold` if provided) when asked about low-stock items.
+* **Status / comparison / summary queries:** Call `get_inventory_by_status`, `compare_inventory_products`, or `get_inventory_summary` respectively as required by the query.
 
 ### Code-Level Guardrails (`src/services/guardrails.js` & `agentRunner.js`)
 * **Input & History Guardrail:** Trims whitespace, strips control characters, rejects empty prompts, caps input length at `1000` characters, and trims conversation `history` to the last `8` valid messages (`MAX_HISTORY_MESSAGES = 8`) to keep 3B context windows fast and focused.
 * **Execution Guardrail:** Enforces `MAX_TOOL_ROUNDS = 2`, validates every tool name against the agent's allow-list, and supports the optional `shortCircuit(toolResults)` hook before Pass 2.
-* **Not-Found Grounding:** Returns a structured `{ found: false, message }` payload when a product is absent so the model states clearly that the item is not in the catalog.
+* **Request Tool Scoping (`inventoryAgent/queryPolicy.js`):** Narrows the allow-list for each request: a specific item can only use `get_product_stock`, full-catalog tools require a listing request, and explicit status requests supply required tool calls with the caller's threshold. Unrelated and supplier-only requests receive a boundary response without calling tools.
+* **Not-Found & Error Grounding:** Returns a structured `{ found: false, message }` payload when a product is absent so the model states clearly that the item is **not found in the inventory database**, and surfaces unavailable-data responses cleanly when a tool fails or times out.
 
 ---
 
@@ -186,14 +199,12 @@ Define the palette as shared semantic CSS variables in `inventory-fe/src/styles.
 |  [User Bubble - align right, max-w: 72%, padding: 12px 16px, radius: 16px]          |   |
 |                                      +-------------------------------------------+  |   |
 |                                      | Which games are out of stock or low stock?|  |   |
-|                                      +-------------------------------------------+  |   |
-|                                                                                     |   | flex: 1
+|                                      +-------------------------------------------+  |   | flex: 1
 |  [Assistant Bubble - align left, max-w: 78%, padding: 14px 18px, radius: 16px]      |   | Message
 |  +-------------------------------------------------------------------+              |   | Feed
-|  | Currently out of stock:                                           |              |   | (scroll)
-|  | - Call of Duty (0 units)                                          |              |   | gap: 16px
-|  | Low stock items:                                                  |              |   | pad: 20px
-|  | - GTA 6 (3 units remaining)                                       |              |   |
+|  | Call of Duty (SKU: GAME-COD) is Out of Stock (0 units, $69.99),   |              |   | (scroll)
+|  | while GTA 6 (SKU: GAME-GTA6) is In Stock with 3 low-stock units at  |              |   | gap: 16px
+|  | $69.99.                                                           |              |   | pad: 20px
 |  |                                                                   |              |   |
 |  | [tool: get_inventory_by_status]   <-- Pill: h-22px, text-11px     |              |   |
 |  +-------------------------------------------------------------------+              |   |
@@ -249,7 +260,7 @@ inventory-tool-use/
 │           └── productService.test.js
 ├── inventory-manager/                    # Single-Agent Middle Tier (:4002)
 │   ├── src/
-│   │   ├── tools/inventoryTools.js       # 5 deterministic inventory tools
+│   │   ├── tools/inventoryTools.js       # Deterministic inventory tools (get_product_stock, list_all_inventory, get_low_stock_items, etc.)
 │   │   ├── services/
 │   │   │   ├── guardrails.js             # Input validation + MAX_HISTORY_MESSAGES = 8 cap
 │   │   │   ├── ollamaService.js          # Supports modelOverride & OLLAMA_DISABLE_THINKING

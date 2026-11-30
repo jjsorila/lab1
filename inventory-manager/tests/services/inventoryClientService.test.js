@@ -7,6 +7,7 @@ it('encodes search and statuses and uses configured endpoints', async () => {
   const signal = new AbortController().signal;
   await service.search('A & B', signal); expect(fetchImpl.mock.lastCall[0]).toContain('/search?name=A%20%26%20B&limit=100');
   await service.byStatus('low_stock', signal); expect(fetchImpl.mock.lastCall[0]).toContain('/status/low_stock?limit=100&after=0');
+  await service.byStatus('low_stock', signal, 10); expect(fetchImpl.mock.lastCall[0]).toContain('/status/low_stock?threshold=10&limit=100&after=0');
   await service.summary(signal); expect(fetchImpl.mock.lastCall[0]).toBe('http://backend/api/products/summary');
 });
 it('collects all bounded pages and detects broken pagination', async () => {

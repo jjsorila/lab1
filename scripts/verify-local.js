@@ -15,20 +15,35 @@ for (const [status, predicate] of [['in_stock', (item) => item.stock > 0], ['low
 assert.equal((await fetch(`${backend}/api/products/status/invalid`)).status, 400);
 assert.equal((await fetch(`${backend}/api/products/search`)).status, 400);
 assert.deepEqual(await json(`${backend}/api/products/search?name=%25`), []);
+const thresholdItems = await json(`${backend}/api/products/status/low_stock?threshold=20`);
+assert.deepEqual(thresholdItems.map((item) => item.id), catalog.filter((item) => item.stock > 0 && item.stock <= 20).map((item) => item.id));
+assert.equal((await fetch(`${backend}/api/products/status/low_stock?threshold=-1`)).status, 400);
+assert.equal((await fetch(`${backend}/api/products/status/in_stock?threshold=10`)).status, 400);
 const health = await json(`${manager}/api/health`); assert(health.agents[0].model);
 for (const query of ['', 'a'.repeat(1001)]) {
   assert.equal((await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) })).status, 400);
 }
 console.log(`PASS REST: ${catalog.length} products, ${summary.totalUnits} units, $${summary.totalInventoryValue.toFixed(2)}. Input and status validation passed.`);
+for (const query of ['What is the weather?', 'What is supplier stock for GTA 6?']) {
+  const response = await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) });
+  const raw = await response.text();
+  assert(raw.includes('event: done')); assert(!raw.includes('event: tool'));
+  assert(raw.includes('only help') || raw.includes('supplier stock'));
+}
+console.log('PASS boundaries: unrelated and supplier questions declined without tools.');
 if (!process.argv.includes('--chat')) process.exit();
 const cases = [
-  ['Which games are out of stock or low stock?', ['get_inventory_by_status'], ['Low Stock:', 'Out of Stock:', ...catalog.filter((item) => item.stock <= item.lowStockThreshold).map((item) => item.name)]],
+  ['How many GTA 6 copies are left?', ['get_product_stock'], ['SKU: GAME-GTA6', 'In Stock (Low Stock)']],
+  ['Show low stock items with threshold 20.', ['get_low_stock_items'], ['up to 20 units', ...catalog.filter((item) => item.stock > 0 && item.stock <= 20).map((item) => item.name)]],
+  ['Which games are out of stock or low stock?', ['get_low_stock_items', 'get_inventory_by_status'], ['Low-stock items:', 'Out of Stock:', ...catalog.filter((item) => item.stock <= item.lowStockThreshold).map((item) => item.name)]],
   ['Compare GTA 6 and Elden Ring stock and prices.', ['compare_inventory_products'], ['GTA 6', 'Elden Ring', 'stock difference:', 'price difference: $10.00']],
   ['Give me an inventory summary.', ['get_inventory_summary'], [`Total units: ${summary.totalUnits}`, `$${summary.totalInventoryValue.toFixed(2)}`]],
-  ['Do you have Minecraft?', ['get_product_stock'], ['not in the internal catalog']],
-  ['Show all games with stock levels, prices, and status.', ['list_products'], catalog.map((item) => item.name)]
+  ['Do you have Minecraft?', ['get_product_stock'], ['not found in the inventory database']],
+  ['Show all games with stock levels, prices, and status.', ['list_all_inventory'], catalog.map((item) => item.name)]
 ];
-for (const [query, expectedTools, expectedText] of cases) {
+const from = Number(process.argv.find((arg) => arg.startsWith('--from='))?.slice(7) || 1);
+assert(Number.isInteger(from) && from >= 1 && from <= cases.length, '--from must select an existing case (1–7).');
+for (const [query, expectedTools, expectedText] of cases.slice(from - 1)) {
   const start = Date.now();
   const response = await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }), signal: AbortSignal.timeout(180000) });
   assert.equal(response.status, 200);
@@ -40,7 +55,7 @@ for (const [query, expectedTools, expectedText] of cases) {
   }).filter(Boolean);
   assert(!events.some((event) => event.type === 'error'), raw);
   const done = events.find((event) => event.type === 'done'); assert(done, raw);
-  for (const name of expectedTools) assert(done.data.toolsUsed.includes(name), raw);
+  for (const name of expectedTools) assert(done.data.toolsUsed.includes(name) || (name === 'list_all_inventory' && done.data.toolsUsed.includes('list_products')), raw);
   for (const fragment of expectedText) assert(done.data.reply.includes(fragment), raw);
   assert.equal(events[0].type, 'status'); assert.equal(events.at(-1).data.state, 'ready');
   assert.equal(events.filter((event) => event.type === 'token').map((event) => event.data.text).join(''), done.data.reply);

@@ -1,20 +1,21 @@
 import { MAX_TOOL_ROUNDS } from './guardrails.js';
 export function createAgentRunnerService({ ollamaService }) {
   return {
-    async run({ model, systemPrompt, query, history = [], tools, shortCircuit, requiredToolCalls = [], onTool = () => {}, signal }) {
+    async run({ model, systemPrompt, query, history = [], tools, shortCircuit, requiredToolCalls = [], noToolReply, onTool = () => {}, signal }) {
       const messages = [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: query }];
       const toolsUsed = [];
       const executedToolResults = [];
       for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
         const message = await ollamaService.chat({ messages, tools: round < MAX_TOOL_ROUNDS ? tools.definitions : undefined, modelOverride: model, signal });
-        const calls = Array.isArray(message.tool_calls) ? [...message.tool_calls] : [];
-        // Agent-specific coverage requirements are data, independent of this runner.
-        if (round === 0) for (const required of requiredToolCalls) {
-          if (!calls.some((call) => call?.function?.name === required.function.name && JSON.stringify(call.function.arguments) === JSON.stringify(required.function.arguments))) calls.push(required);
+        let calls = Array.isArray(message.tool_calls) ? [...message.tool_calls] : [];
+        // Required calls use the caller's exact constraints rather than model guesses.
+        if (round === 0 && requiredToolCalls.length) {
+          const requiredNames = new Set(requiredToolCalls.map((call) => call.function.name));
+          calls = [...calls.filter((call) => !requiredNames.has(call?.function?.name)), ...requiredToolCalls];
         }
         if (!Array.isArray(calls) || !calls.length) {
           // Never pass an ungrounded model answer to the user.
-          if (!toolsUsed.length) return { reply: 'I could not verify inventory for that request. Please ask about a game, stock status, comparison, or inventory summary.', toolsUsed };
+          if (!toolsUsed.length) return { reply: noToolReply || 'I could not verify inventory for that request. Please ask about a game, stock status, comparison, or inventory summary.', toolsUsed };
           const reply = typeof message.content === 'string' ? message.content.trim() : '';
           return { reply: reply || 'The model returned no answer. Please try again.', toolsUsed };
         }
