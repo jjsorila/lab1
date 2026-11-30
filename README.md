@@ -27,7 +27,7 @@ The development servers bind to loopback. The portal uses Vite's `/api` proxy to
 | `npm run test:coverage` | Combined backend service coverage, with a 90% threshold on all four metrics |
 | `npm run build` | Build React for production |
 
-With the app running, `node --env-file=.env scripts/verify-local.js` checks the live REST contract, name/SKU searches, threshold validation, domain boundaries, and greetings after inventory history. Add `--chat` to exercise nine real Ollama queries and validate SSE ordering, tools, reply facts, and completion. Use `--from=8` with `--chat` to run only the two SKU chat cases. This is an opt-in live check, not part of the isolated Vitest suite.
+With the app running, `node --env-file=.env scripts/verify-local.js` checks the live REST contract, name/SKU searches, threshold validation, domain boundaries, and greetings after inventory history. Add `--chat` to exercise thirteen inventory queries and validate SSE ordering, tool execution, deterministic replies, requested fields, and completion. Use `--from=8` with `--chat` for the six focused SKU, price-follow-up, and ranking cases. This is an opt-in live check, not part of the isolated Vitest suite.
 
 Press Ctrl+C to stop. Each workspace also has its own `npm start` script. The root launcher executes Node directly rather than relying on OS-specific shell command syntax.
 
@@ -37,13 +37,13 @@ The root `.env.example` documents ports, connection pooling, model names, and fu
 
 `OLLAMA_DISABLE_THINKING=true` sends `think:false`; set it to false to omit that flag for a model that does not support it. Requests default to a 120-second Ollama timeout and 10-second inventory HTTP timeout. Cancel a pending chat with Stop. Tools are read-only, allow-listed, and limited to two rounds, with a maximum of ten calls per round. Inventory-fact replies without verified tool execution are replaced with a safe fallback; explicitly conversational turns can respond without tools.
 
-The runner uses temperature **0.0 for tool selection** and **0.25 for final replies and conversational turns**, with per-call overrides supported by `ollamaService`. A normal inventory query uses one selection call and one reply call. If the reply requests more data, any further tool selection runs again at 0.0, up to two tool rounds; arguments generated during the reply pass are never executed. Lower temperature improves repeatability but does not guarantee correct selection, so allow-lists, argument validation, and grounding checks still apply.
+The model handles conversation; code supplies inventory facts. Inventory questions use **one tool-selection call at 0.0**, then the existing `shortCircuit` hook formats the tool results directly. There is no second model call to rewrite facts and no free-form factual-prose validator. Conversation uses **0.25**, with no tools. The generic runner retains its optional synthesis path and two-round cap for future agents. Lower temperature improves repeatability but does not guarantee correct selection; tool names and arguments are still validated.
 
 `guardrails.js` routes standalone greetings, thanks, and assistant meta-questions (“who are you?”, “what can you do?”) to Ollama with `allowedTools: []`. These turns use a dedicated conversational prompt and omit prior inventory history, so a previous game does not become a new lookup. No tool schemas are sent; even a fabricated model tool call cannot execute. Model/service failures still use a safe fallback. Messages such as “Hi, how many GAME-GTA6 copies are left?” continue through normal inventory routing.
 
 Unrelated topics and supplier-only questions receive polite boundary replies without model/tool calls. The supplier boundary defaults to `{ allowSuppliers: false }` on the guardrails/query-policy factories and can be disabled for a future agent composition; enabling it alone does not add supplier APIs or tools. The Lab 1 inventory prompt continues to distinguish internal store stock/retail prices from wholesale data.
 
-Specific-item questions expose only the product lookup tool. Natural model wording is retained for a single lookup when its product name, SKU, count, price, and stock status agree with the returned data and it adds no ungrounded numbers. Otherwise, the grounded formatter supplies the response. Missing products and aggregate comparisons/listings retain deterministic formatting. Failed or incomplete live data produces an unavailable-data reply rather than guessed or partial facts.
+Specific-item questions expose only the product lookup tool. The formatter answers stock questions with counts/status, price questions with price, and ranking questions with the requested ranking. SKU appears only when requested or needed to distinguish ambiguous matches. A follow-up like “What’s the price?” can identify the product from history, but always retrieves fresh data. Missing products, zero stock, and unavailable live data remain distinct. Repeated identical tool results are displayed once.
 
 ## APIs
 
@@ -63,7 +63,7 @@ Catalog and status endpoints accept `limit` (default 50, maximum 100) and `after
 
 `get_low_stock_items(threshold?)` uses the low-stock status endpoint. Optional thresholds must be integers from 0 to 2147483647 and are only accepted for `low_stock`; zero-stock games remain out of stock. An override changes the query filter, not a product's stored threshold or its reported stock status. `list_all_inventory()` lists the full catalog; `list_products()` remains a compatibility alias. The remaining tools are `get_product_stock`, `get_inventory_by_status`, `compare_inventory_products`, and `get_inventory_summary`.
 
-`get_product_stock(productName)` and `compare_inventory_products(productNames)` accept game titles, SKUs, or mixed identifiers. Searches use Sequelize `Op.or` with escaped `Op.iLike` patterns on both `name` and `sku`. Exact SKU matches are resolved before ambiguous partial matches. A name and SKU resolving to the same product cannot count as two comparison items.
+`get_product_stock(productName)` and `compare_inventory_products(productNames)` accept game titles, SKUs, or mixed identifiers. Searches use Sequelize `Op.or` with escaped `Op.iLike` patterns on both `name` and `sku`. Exact SKU matches are resolved before ambiguous partial matches. Repeated names prompt one clarification with SKU choices instead of selecting an arbitrary record. A name and SKU resolving to the same product cannot count as two comparison items.
 
 Indexes cover unique SKU, stock, category, price, name, and `(stock, lowStockThreshold)`. B-tree indexes cannot guarantee accelerated arbitrary substring `ILIKE` searches or comparisons between two columns; PostgreSQL may prefer sequential scans, especially for the five-row seed catalog. For a substantially larger catalog, evaluate `pg_trgm` with a migration and production query plans.
 
@@ -72,7 +72,7 @@ Manager at `http://localhost:4002`:
 - `GET /api/health`: `{ status, agents: [{ id, name, model }] }`, built from the agent strategies.
 - `POST /api/chat`: JSON `{ query, history: [{ role, content }] }`, returns SSE.
 
-SSE events: `status` (backend-provided label), `tool` (executed tool name), `token` (`{ text }` reply chunk), `done` (`{ reply, toolsUsed }`), `error` (`{ message }`). The manager sends keepalive comments while waiting for Ollama and resets status to Ready on completion or error. Ollama tool rounds use complete messages; reply chunks are delivered after synthesis, rather than claiming token-level model streaming.
+SSE events: `status` (backend-provided label), `tool` (executed tool name), `token` (`{ text }` reply chunk), `done` (`{ reply, toolsUsed }`), `error` (`{ message }`). The manager sends keepalive comments while waiting for Ollama and resets status to Ready on completion or error. Reply chunks are delivered after deterministic inventory formatting or a complete conversational response, rather than claiming token-level model streaming.
 
 ## Extending the foundation
 

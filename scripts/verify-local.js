@@ -48,22 +48,29 @@ for (const query of ['hi', 'thanks', 'who are you?', 'what can you do?']) {
 }
 console.log('PASS conversation: four model-generated replies used no tools or prior SKU facts.');
 if (!process.argv.includes('--chat')) process.exit();
+const gta = catalog.find((item) => item.sku === 'GAME-GTA6');
+const elden = catalog.find((item) => item.sku === 'GAME-ELDEN');
+const priceDifference = (Math.abs(Math.round(gta.price * 100) - Math.round(elden.price * 100)) / 100).toFixed(2);
 const cases = [
-  ['How many GTA 6 copies are left?', ['get_product_stock'], ['GAME-GTA6', 'GTA 6']],
+  ['How many GTA 6 copies are left?', ['get_product_stock'], ['GTA 6', `${gta.stock} copies`], ['GAME-GTA6', '$']],
   ['Show low stock items with threshold 20.', ['get_low_stock_items'], ['up to 20 units', ...catalog.filter((item) => item.stock > 0 && item.stock <= 20).map((item) => item.name)]],
   ['Which games are out of stock or low stock?', ['get_low_stock_items', 'get_inventory_by_status'], ['Low-stock items:', 'Out of Stock:', ...catalog.filter((item) => item.stock <= item.lowStockThreshold).map((item) => item.name)]],
-  ['Compare GTA 6 and Elden Ring stock and prices.', ['compare_inventory_products'], ['GTA 6', 'Elden Ring', 'stock difference:', 'price difference: $10.00']],
+  ['Compare GTA 6 and Elden Ring stock and prices.', ['compare_inventory_products'], ['GTA 6', 'Elden Ring', 'stock difference:', `price difference: $${priceDifference}`]],
   ['Give me an inventory summary.', ['get_inventory_summary'], [`Total units: ${summary.totalUnits}`, `$${summary.totalInventoryValue.toFixed(2)}`]],
   ['Do you have Minecraft?', ['get_product_stock'], ['not found in the inventory database']],
   ['Show all games with stock levels, prices, and status.', ['list_all_inventory'], catalog.map((item) => item.name)],
-  ['Check stock for GAME-GTA6.', ['get_product_stock'], ['GTA 6', 'GAME-GTA6']],
-  ['Compare GAME-GTA6 and GAME-ELDEN stock and prices.', ['compare_inventory_products'], ['SKU: GAME-GTA6', 'SKU: GAME-ELDEN', 'stock difference:', 'price difference: $10.00']]
+  ['Check stock for GAME-GTA6.', ['get_product_stock'], ['GTA 6', `${gta.stock} copies`], ['GAME-GTA6', '$']],
+  ['Compare GAME-GTA6 and GAME-ELDEN stock and prices.', ['compare_inventory_products'], ['GTA 6', 'Elden Ring', 'stock difference:', `price difference: $${priceDifference}`], ['SKU:']],
+  ['What’s the price?', ['get_product_stock'], [`GTA 6 costs $${gta.price.toFixed(2)} per copy.`], ['GAME-GTA6', 'copies', '$0.01'], [{ role: 'user', content: 'Check GTA 6 stock' }, { role: 'assistant', content: 'GTA 6 was previously priced at $0.01.' }]],
+  ['What is GTA 6 SKU?', ['get_product_stock'], ['SKU is GAME-GTA6'], ['$', 'copies']],
+  ['Compare GTA 6 and Elden Ring prices.', ['compare_inventory_products'], [`price difference: $${priceDifference}`], ['stock difference:', 'Higher stock:', 'SKU:']],
+  ['Which game is cheapest?', ['get_inventory_summary'], [`Cheapest: ${summary.cheapestItem.name} ($${summary.cheapestItem.price.toFixed(2)})`], ['Total units:', 'Products:', 'SKU:']]
 ];
 const from = Number(process.argv.find((arg) => arg.startsWith('--from='))?.slice(7) || 1);
 assert(Number.isInteger(from) && from >= 1 && from <= cases.length, `--from must select an existing case (1–${cases.length}).`);
-for (const [query, expectedTools, expectedText] of cases.slice(from - 1)) {
+for (const [query, expectedTools, expectedText, omitted = [], history = []] of cases.slice(from - 1)) {
   const start = Date.now();
-  const response = await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }), signal: AbortSignal.timeout(180000) });
+  const response = await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, history }), signal: AbortSignal.timeout(180000) });
   assert.equal(response.status, 200);
   const raw = await response.text();
   const events = raw.split('\n\n').map((frame) => {
@@ -75,12 +82,8 @@ for (const [query, expectedTools, expectedText] of cases.slice(from - 1)) {
   const done = events.find((event) => event.type === 'done'); assert(done, raw);
   for (const name of expectedTools) assert(done.data.toolsUsed.includes(name) || (name === 'list_all_inventory' && done.data.toolsUsed.includes('list_products')), raw);
   for (const fragment of expectedText) assert(done.data.reply.includes(fragment), raw);
-  if (expectedTools.includes('get_product_stock') && (query.includes('GTA 6') || query.includes('GAME-GTA6'))) {
-    const item = catalog.find((item) => item.sku === 'GAME-GTA6');
-    assert(new RegExp(`\\b${item.stock} (units|copies)\\b`, 'i').test(done.data.reply), raw);
-    assert(done.data.reply.includes(`$${item.price.toFixed(2)}`), raw);
-    assert(/in[ -]stock|low[ -]stock/i.test(done.data.reply), raw);
-  }
+  for (const fragment of omitted) assert(!done.data.reply.includes(fragment), raw);
+  assert.equal(done.data.shortCircuited, true, raw);
   assert.equal(events[0].type, 'status'); assert.equal(events.at(-1).data.state, 'ready');
   assert.equal(events.filter((event) => event.type === 'token').map((event) => event.data.text).join(''), done.data.reply);
   console.log(`PASS CHAT (${((Date.now() - start) / 1000).toFixed(1)}s): ${query}\n${done.data.reply}\n`);

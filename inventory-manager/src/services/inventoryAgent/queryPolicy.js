@@ -37,7 +37,7 @@ export function createInventoryQueryPolicyService({ allowSuppliers = false } = {
         if (inStock) requiredToolCalls.push(call('get_inventory_by_status', { status: 'in_stock' }));
       } else if (fullCatalog) names = ['list_all_inventory', 'list_products'];
       else names = ['get_product_stock'];
-      return { names, requiredToolCalls, noToolReply: scopeReply };
+      return { names, requiredToolCalls, noToolReply: names.includes('get_product_stock') ? 'Which game or SKU would you like me to check?' : names.includes('compare_inventory_products') ? 'Which games or SKUs would you like to compare?' : scopeReply };
     },
     scopeTools(tools, names, requiredToolCalls = []) {
       const handlers = Object.fromEntries(Object.entries(tools.handlers).filter(([name]) => names.includes(name)));

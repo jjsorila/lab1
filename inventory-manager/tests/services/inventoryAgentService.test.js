@@ -1,5 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import { createInventoryAgentService } from '../../src/services/inventoryAgent/inventoryAgentService.js';
+import { createAgentRunnerService } from '../../src/services/agentRunner.js';
+import { createInventoryTools } from '../../src/tools/inventoryTools.js';
 it('provides a strategy with live config, sanitized history and dynamic status', async () => {
   const agentRunner = { run: vi.fn().mockResolvedValue({ reply: 'ok' }) };
   const env = { INVENTORY_MODEL: 'model-one' }; const tools = { definitions: [], handlers: {} };
@@ -53,4 +55,19 @@ it('renders verified facts and forwards tool notifications instead of hallucinat
   expect((await agent.handleQuery('low stock or out of stock', [], { onTool })).reply).toContain('No games match');
   expect(onTool).toHaveBeenCalledWith(event); expect(agentRunner.run.mock.lastCall[0].requiredToolCalls).toHaveLength(2);
   await agent.handleQuery('stock');
+});
+it('renders inventory directly after one selection call and resolves a price follow-up with fresh data', async () => {
+  const product = { name: 'GTA 6', sku: 'GAME-GTA6', price: 69.99, stock: 3, lowStockThreshold: 5 };
+  const inventoryClient = { search: vi.fn().mockResolvedValueOnce([product]).mockResolvedValueOnce([{ ...product, price: 39.99, stock: 88 }]) };
+  const ollamaService = { chat: vi.fn().mockResolvedValue({ content: 'Invented prose: 999 copies at $0.01.', tool_calls: [{ function: { name: 'get_product_stock', arguments: { productName: 'GTA 6' } } }] }) };
+  const agent = createInventoryAgentService({ agentRunner: createAgentRunnerService({ ollamaService }), tools: createInventoryTools({ inventoryClient }), model: 'test' });
+  const stock = await agent.handleQuery('How many GTA 6 copies are left?');
+  expect(stock.reply).toBe('We have 3 copies of GTA 6 left—it’s running low.'); expect(stock.shortCircuited).toBe(true);
+  const history = [{ role: 'user', content: 'How many GTA 6 copies are left?' }, { role: 'assistant', content: stock.reply }];
+  const price = await agent.handleQuery('What’s the price?', history);
+  expect(price.reply).toBe('GTA 6 costs $39.99 per copy.'); expect(price.shortCircuited).toBe(true);
+  expect(ollamaService.chat).toHaveBeenCalledTimes(2); expect(inventoryClient.search).toHaveBeenCalledTimes(2);
+  expect(ollamaService.chat.mock.lastCall[0].messages).toContainEqual(history[1]);
+  expect(ollamaService.chat.mock.calls.every(([options]) => options.temperature === 0)).toBe(true);
+  expect(stock.reply + price.reply).not.toMatch(/999|0\.01|GAME-GTA6|88/);
 });

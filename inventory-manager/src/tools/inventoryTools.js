@@ -27,9 +27,10 @@ export function createInventoryTools({ inventoryClient }) {
     name = nameArgument(name);
     const matches = products(await inventoryClient.search(name, signal));
     const normalized = name.toLowerCase();
-    const exact = matches.find((item) => item.sku.toLowerCase() === normalized) || matches.find((item) => item.name.toLowerCase() === normalized);
+    const exactNames = matches.filter((item) => item.name.toLowerCase() === normalized);
+    const exact = matches.find((item) => item.sku.toLowerCase() === normalized) || (exactNames.length === 1 ? exactNames[0] : undefined);
     if (exact || matches.length === 1) return { found: true, product: withStatus(exact || matches[0]) };
-    return matches.length ? { found: false, ambiguous: true, message: `Multiple games match ${name}. Please specify a full name.`, matches: matches.map((item) => item.name) }
+    return matches.length ? { found: false, ambiguous: true, message: `Multiple games match ${name}. Which product do you mean?`, matches: matches.map((item) => `${item.name} (SKU: ${item.sku})`) }
       : { found: false, message: `${name} is not found in the inventory database.` };
   }
   const listAll = async (_args, { signal }) => ({ products: products(await inventoryClient.list(signal)) });

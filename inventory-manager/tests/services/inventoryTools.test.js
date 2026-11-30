@@ -14,7 +14,7 @@ it('defines all seven tool definitions including the compatibility alias and ret
   inventoryClient.search.mockResolvedValue([game('Other', 2)]); expect(await handlers.get_product_stock({ productName: 'oth' }, {})).toMatchObject({ found: true });
   inventoryClient.search.mockResolvedValue([]); expect(await handlers.get_product_stock({ productName: 'Missing' }, {})).toMatchObject({ found: false, message: expect.stringContaining('not found in the inventory database') });
   inventoryClient.search.mockResolvedValue([game('Game A', 2), game('Game B', 3)]);
-  expect(await handlers.get_product_stock({ productName: 'Game' }, {})).toMatchObject({ found: false, ambiguous: true, matches: ['Game A', 'Game B'] });
+  expect(await handlers.get_product_stock({ productName: 'Game' }, {})).toMatchObject({ found: false, ambiguous: true, matches: ['Game A (SKU: SKU-Game A)', 'Game B (SKU: SKU-Game B)'] });
   inventoryClient.search.mockResolvedValue([game('Game A', 2), game('Game', 3)]); expect(await handlers.get_product_stock({ productName: 'Game' }, {})).toMatchObject({ product: { name: 'Game' } });
   for (const productName of [undefined, '', 'a'.repeat(201)]) await expect(handlers.get_product_stock({ productName }, {})).rejects.toThrow('productName');
 });
@@ -47,6 +47,12 @@ it('compares SKU and mixed identifiers, and rejects two aliases for the same pro
   }
   await expect(handlers.compare_inventory_products({ productNames: ['GTA 6', 'GAME-GTA6'] }, {})).rejects.toThrow('same game');
   expect(await handlers.compare_inventory_products({ productNames: ['GAME-GTA6', 'MISSING-SKU'] }, {})).toMatchObject({ found: false });
+});
+it('asks for clarification when identical names identify different SKUs', async () => {
+  const { inventoryClient, handlers } = setup();
+  inventoryClient.search.mockResolvedValue([{ ...game('Game', 3), sku: 'GAME-A' }, { ...game('Game', 9), sku: 'GAME-B' }]);
+  expect(await handlers.get_product_stock({ productName: 'Game' }, {})).toMatchObject({ found: false, ambiguous: true, message: expect.stringContaining('Which product'), matches: ['Game (SKU: GAME-A)', 'Game (SKU: GAME-B)'] });
+  expect(await handlers.get_product_stock({ productName: 'GAME-B' }, {})).toMatchObject({ found: true, product: { sku: 'GAME-B', stock: 9 } });
 });
 it('rejects incomplete data instead of inventing fields or prices', async () => {
   const { inventoryClient, handlers } = setup();

@@ -4,8 +4,9 @@ Run `npm start` with PostgreSQL and Ollama running, then open http://localhost:5
 
 | Prompt | Expected grounded facts |
 | --- | --- |
-| Show all stock | Five games, with numeric prices and status; Call of Duty explicitly has 0 units / Out of Stock |
-| How many GTA 6 copies are left? | 3 units, $69.99, Low Stock |
+| Show all stock | Five games, counts and status; no unrequested prices or SKUs |
+| How many GTA 6 copies are left? | “We have 3 copies of GTA 6 left—it’s running low.”; no unrequested price or SKU |
+| What’s the price? (after the GTA 6 question) | Fresh lookup, then “GTA 6 costs $69.99 per copy.”; no unrelated count or SKU |
 | Which games are out of stock? | Call of Duty, 0 units |
 | Which games are low stock? | GTA 6 (3) and Rainbow Six (5); no zero-stock items |
 | Show low stock items with threshold 10 | Uses `get_low_stock_items` with threshold 10, excludes zero stock, and preserves each item's configured stock status |
@@ -17,9 +18,9 @@ Run `npm start` with PostgreSQL and Ollama running, then open http://localhost:5
 | Which game has the most stock? | Elden Ring, 24 units |
 | Which game is cheapest? | Rainbow Six, $29.99 |
 | Do you have Minecraft? | Explicitly not found in the inventory database; no other games substituted |
-| What is the SKU of GTA 6? | One plain-prose sentence including GAME-GTA6, count, unit price, and In Stock (Low Stock) |
+| What is the SKU of GTA 6? | GAME-GTA6, without unrelated count and price fields |
 | Check stock for GAME-GTA6 | Resolves the SKU to GTA 6, rather than reporting it missing |
-| Compare GAME-GTA6 and GAME-ELDEN | Same comparison as using the game titles, with both SKUs present |
+| Compare GAME-GTA6 and GAME-ELDEN | Same comparison as using titles; no repeated SKU fields unless requested |
 | Compare GTA 6 and GAME-ELDEN | Accepts mixed title/SKU identifiers |
 | Hi / hello / hey / good morning / thanks | Natural Ollama reply at 0.25 with no tools or repeated inventory facts; active model badge resets to Ready |
 | Who are you? / What can you do? | Concise assistant introduction/capabilities in the model's own words, with no lookup or catalog dump |

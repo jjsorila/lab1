@@ -1,5 +1,16 @@
 # Lab 1 verification
 
+## Approved simple conversation / factual rendering approach — 2026-11-30
+
+- Updated `Lab 1 PLAN.md` with the reviewed approach: the model handles natural conversation and inventory tool selection; application code supplies inventory facts. The light frontend remains unchanged.
+- Removed `selectInventoryReply` and its regex checks on model-written factual prose. The inventory strategy now uses the existing runner short-circuit hook to render validated tool results before synthesis, with no second model call to rewrite inventory facts. The generic runner and its optional two-pass path remain available for future agents.
+- Replies include only requested fields. Stock, price, SKU, price-only comparisons, totals, and rankings have focused responses. SKU is omitted by default and included when requested or needed for ambiguous-match choices. Repeated identical results are displayed once.
+- Ambiguous identical product names now prompt one clarification with SKU choices; an exact SKU still resolves its unique record. Missing records, zero stock, and unavailable data remain distinct. History identifies a follow-up's product, but fresh tools supply the answer's current values.
+- Backend suite: **63 tests passed** in 11 files, with **100% statements, 99.32% branches, 100% functions, and 100% lines** in the measured service scope. An integration-style unit test verifies one selection call per inventory request, ignores invented selection-pass prose, and retrieves a changed price for a follow-up. `git diff --check` passed.
+- Live REST, SKU search, threshold, and boundary checks passed. Four model-written conversational turns remained tool-free after inventory history.
+- Six focused live inventory cases passed with `shortCircuited: true`: SKU stock lookup (no price/SKU dump), SKU-based comparison, price follow-up with deliberately stale price history, SKU-only lookup, price-only comparison, and cheapest-item ranking. The follow-up returned the actual $69.99 price rather than the $0.01 in history. Stock remained 3 copies for GTA 6; the cheapest item remained Rainbow Six at $29.99.
+- Temporary verification servers were stopped. No frontend tests, cloud deployment, or GitHub push were performed for this revision.
+
 ## Natural conversation and split temperatures — 2026-11-30
 
 - Applied the latest plan revision. Greetings, thanks, and assistant identity/capability questions now go to Ollama with `allowedTools: []`, a dedicated conversational prompt, and no prior inventory history. Normal replies are model-written; safe fallback text is reserved for invalid/empty model responses or service failures.
