@@ -2,21 +2,21 @@ import { createGuardrailsService } from '../guardrails.js';
 import { buildInventorySystemPrompt } from './prompt.js';
 import { formatInventoryReply } from './formatReply.js';
 import { createInventoryQueryPolicyService } from './queryPolicy.js';
-export function createInventoryAgentService({ agentRunner, tools, model, env = process.env, guardrails = createGuardrailsService(), queryPolicy = createInventoryQueryPolicyService() }) {
+export function createInventoryAgentService({ agentRunner, tools, model, env = process.env, queryPolicy = createInventoryQueryPolicyService(), guardrails = createGuardrailsService({ queryPolicy }) }) {
   return {
     id: 'inventory_agent', name: 'Inventory Agent',
     get model() { return model || env.INVENTORY_MODEL; },
     async handleQuery(query, history, { onStatus = () => {}, onTool, signal } = {}) {
       const input = guardrails.validateInput(query);
       const cleanHistory = guardrails.sanitizeHistory(history);
-      const policy = queryPolicy.evaluate(input);
+      const policy = guardrails.evaluateQuery(input);
       if (policy.reply) return { reply: policy.reply, toolsUsed: [] };
       const currentModel = model || env.INVENTORY_MODEL;
       if (!currentModel) throw new Error('Set INVENTORY_MODEL in the root .env.');
       await onStatus({ state: 'active', agent: this.name, model: currentModel, label: `${this.name} - ${currentModel}` });
       const executed = [];
       try {
-        const result = await agentRunner.run({ model: currentModel, systemPrompt: buildInventorySystemPrompt(), query: input, history: cleanHistory, tools: queryPolicy.scopeTools(tools, policy.names, policy.requiredToolCalls), signal,
+        const result = await agentRunner.run({ model: currentModel, systemPrompt: buildInventorySystemPrompt(), query: input, history: cleanHistory, tools: guardrails.scopeTools(tools, policy), signal,
           requiredToolCalls: policy.requiredToolCalls, noToolReply: policy.noToolReply,
           onTool: async (event) => { executed.push(event); await onTool?.(event); }
         });

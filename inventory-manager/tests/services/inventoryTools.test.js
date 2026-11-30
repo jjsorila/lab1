@@ -29,6 +29,25 @@ it('supports the new catalog alias and optional low-stock thresholds', async () 
   await handlers.get_low_stock_items({}, {}); expect(inventoryClient.byStatus).toHaveBeenLastCalledWith('low_stock', undefined, undefined);
   for (const threshold of [-1, 1.5, '10', null, 2147483648]) await expect(handlers.get_low_stock_items({ threshold }, {})).rejects.toThrow('threshold');
 });
+it('resolves names, partial SKUs and exact case-insensitive SKUs without false ambiguity', async () => {
+  const { inventoryClient, handlers } = setup();
+  const exact = { ...game('GTA 6', 3), sku: 'GAME-GTA6' };
+  const other = { ...game('GAME-GTA6', 8), sku: 'GAME-GTA6-DELUXE' };
+  inventoryClient.search.mockResolvedValue([other, exact]);
+  expect(await handlers.get_product_stock({ productName: ' game-gta6 ' }, {})).toMatchObject({ found: true, product: { name: 'GTA 6', sku: 'GAME-GTA6', stock: 3 } });
+  expect(inventoryClient.search).toHaveBeenLastCalledWith('game-gta6', undefined);
+  inventoryClient.search.mockResolvedValue([exact]); expect(await handlers.get_product_stock({ productName: 'GTA6' }, {})).toMatchObject({ found: true, product: { sku: 'GAME-GTA6' } });
+});
+it('compares SKU and mixed identifiers, and rejects two aliases for the same product', async () => {
+  const { inventoryClient, handlers } = setup();
+  const a = { ...game('GTA 6', 3, 69.99), sku: 'GAME-GTA6' }, b = { ...game('Elden Ring', 25, 59.99), sku: 'GAME-ELDEN' };
+  inventoryClient.search.mockImplementation(async (name) => [a, b].filter((item) => [item.name, item.sku].some((value) => value.toLowerCase() === name.toLowerCase())));
+  for (const productNames of [['game-gta6', 'GAME-ELDEN'], ['GTA 6', 'GAME-ELDEN']]) {
+    expect(await handlers.compare_inventory_products({ productNames }, {})).toMatchObject({ found: true, comparisons: [{ higherStock: 'Elden Ring', lowerPrice: 'Elden Ring', stockDifference: 22, priceDifference: 10 }] });
+  }
+  await expect(handlers.compare_inventory_products({ productNames: ['GTA 6', 'GAME-GTA6'] }, {})).rejects.toThrow('same game');
+  expect(await handlers.compare_inventory_products({ productNames: ['GAME-GTA6', 'MISSING-SKU'] }, {})).toMatchObject({ found: false });
+});
 it('rejects incomplete data instead of inventing fields or prices', async () => {
   const { inventoryClient, handlers } = setup();
   for (const item of [null, {}, { ...game('A', 3), name: '' }, { ...game('A', 3), sku: '' }, { ...game('A', 3), price: NaN }, { ...game('A', 3), price: -1 }, { ...game('A', 3), stock: -1 }, { ...game('A', 3), lowStockThreshold: -1 }]) {

@@ -14,3 +14,23 @@ it('keeps only the last eight valid user/assistant messages and caps each', () =
   const clean = service.sanitizeHistory([...messages, ...invalid]); expect(clean).toHaveLength(8); expect(clean[0].content).toBe('4'); expect(clean.at(-1).content).toBe('11');
   expect(service.sanitizeHistory([{ role: 'user', content: 'x'.repeat(1100) }])[0].content).toHaveLength(1000);
 });
+it('intercepts standalone greetings and thanks with an empty tool allow-list', () => {
+  for (const query of ['hi', 'HELLO!', 'hey there', 'good morning', 'good afternoon.', 'good evening', ' \u0000Hi!\n ']) {
+    expect(service.evaluateQuery(query)).toEqual({ reply: expect.stringContaining('Hello!'), allowedTools: [] });
+  }
+  for (const query of ['thanks', 'Thanks a lot!', 'thank you', 'thank you very much', 'many thanks']) {
+    expect(service.evaluateQuery(query)).toEqual({ reply: expect.stringContaining('welcome'), allowedTools: [] });
+  }
+});
+it('centralizes domain boundaries and request-specific tool scoping', () => {
+  for (const query of ['What is the weather?', 'What is supplier stock for GTA 6?']) expect(service.evaluateQuery(query).allowedTools).toEqual([]);
+  const tools = { definitions: ['get_product_stock', 'list_all_inventory', 'get_low_stock_items'].map((name) => ({ function: { name } })), handlers: { get_product_stock: () => {}, list_all_inventory: () => {}, get_low_stock_items: () => {} } };
+  for (const query of ['GAME-GTA6', 'Hi, how many GAME-GTA6 copies are left?', 'Thanks, can you check GTA 6 stock?']) {
+    const policy = service.evaluateQuery(query);
+    expect(policy.reply).toBeUndefined(); expect(policy.allowedTools).toEqual(['get_product_stock']);
+    expect(Object.keys(service.scopeTools(tools, policy).handlers)).toEqual(['get_product_stock']);
+  }
+  const low = service.evaluateQuery('low stock threshold 10');
+  expect(low.requiredToolCalls[0].function.arguments).toEqual({ threshold: 10 });
+  expect(service.evaluateQuery('list all stock').allowedTools).toContain('list_all_inventory');
+});

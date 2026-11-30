@@ -19,8 +19,18 @@ describe('product repository', () => {
     const { Product, repository } = setup(); Product.findAll.mockResolvedValue([row(1)]);
     const result = await repository.search('50%_\\', { limit: 3 });
     expect(result[0].price).toBe(10.05);
-    expect(Product.findAll.mock.lastCall[0].where.name[Op.iLike]).toBe('%50\\%\\_\\\\%');
+    const alternatives = Product.findAll.mock.lastCall[0].where[Op.or];
+    expect(alternatives).toEqual([{ name: { [Op.iLike]: '%50\\%\\_\\\\%' } }, { sku: { [Op.iLike]: '%50\\%\\_\\\\%' } }]);
     await repository.search('game'); expect(Product.findAll.mock.lastCall[0].limit).toBe(50);
+  });
+  it('searches both game names and SKUs with bounded lean reads', async () => {
+    const { Product, repository } = setup(); Product.findAll.mockResolvedValue([row(1)]);
+    for (const name of ['Game 1', 'SKU-1', 'sku']) {
+      expect((await repository.search(name, { limit: 4 }))[0].price).toBe(10.05);
+      const query = Product.findAll.mock.lastCall[0];
+      expect(query.where[Op.or]).toEqual([{ name: { [Op.iLike]: `%${name}%` } }, { sku: { [Op.iLike]: `%${name}%` } }]);
+      expect(query).toMatchObject({ raw: true, attributes: PRODUCT_ATTRIBUTES, limit: 4, order: [['id', 'ASC']] });
+    }
   });
   it('uses SKU equality and preserves missing results', async () => {
     const { Product, repository } = setup(); expect(await repository.findBySku('missing')).toBeNull();

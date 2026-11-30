@@ -15,6 +15,10 @@ for (const [status, predicate] of [['in_stock', (item) => item.stock > 0], ['low
 assert.equal((await fetch(`${backend}/api/products/status/invalid`)).status, 400);
 assert.equal((await fetch(`${backend}/api/products/search`)).status, 400);
 assert.deepEqual(await json(`${backend}/api/products/search?name=%25`), []);
+for (const product of catalog) {
+  const matches = await json(`${backend}/api/products/search?name=${encodeURIComponent(product.sku.toLowerCase())}`);
+  assert(matches.some((item) => item.id === product.id), `SKU lookup failed for ${product.sku}`);
+}
 const thresholdItems = await json(`${backend}/api/products/status/low_stock?threshold=20`);
 assert.deepEqual(thresholdItems.map((item) => item.id), catalog.filter((item) => item.stock > 0 && item.stock <= 20).map((item) => item.id));
 assert.equal((await fetch(`${backend}/api/products/status/low_stock?threshold=-1`)).status, 400);
@@ -31,6 +35,16 @@ for (const query of ['What is the weather?', 'What is supplier stock for GTA 6?'
   assert(raw.includes('only help') || raw.includes('supplier stock'));
 }
 console.log('PASS boundaries: unrelated and supplier questions declined without tools.');
+for (const query of ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening', 'thanks']) {
+  const response = await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, history: [{ role: 'user', content: 'Check GAME-GTA6 stock' }, { role: 'assistant', content: 'GTA 6 has 3 units.' }] }) });
+  const raw = await response.text();
+  const doneFrame = raw.split('\n\n').find((frame) => frame.startsWith('event: done\n'));
+  assert(doneFrame, raw);
+  const result = JSON.parse(doneFrame.split('\n').find((line) => line.startsWith('data: ')).slice(6));
+  assert.deepEqual(result.toolsUsed, []); assert.match(result.reply, /Hello|welcome/);
+  assert(!raw.includes('event: tool')); assert(!raw.includes('"state":"active"'));
+}
+console.log('PASS greetings: seven standalone greetings/thanks bypassed tools despite prior SKU history.');
 if (!process.argv.includes('--chat')) process.exit();
 const cases = [
   ['How many GTA 6 copies are left?', ['get_product_stock'], ['SKU: GAME-GTA6', 'In Stock (Low Stock)']],
@@ -39,10 +53,12 @@ const cases = [
   ['Compare GTA 6 and Elden Ring stock and prices.', ['compare_inventory_products'], ['GTA 6', 'Elden Ring', 'stock difference:', 'price difference: $10.00']],
   ['Give me an inventory summary.', ['get_inventory_summary'], [`Total units: ${summary.totalUnits}`, `$${summary.totalInventoryValue.toFixed(2)}`]],
   ['Do you have Minecraft?', ['get_product_stock'], ['not found in the inventory database']],
-  ['Show all games with stock levels, prices, and status.', ['list_all_inventory'], catalog.map((item) => item.name)]
+  ['Show all games with stock levels, prices, and status.', ['list_all_inventory'], catalog.map((item) => item.name)],
+  ['Check stock for GAME-GTA6.', ['get_product_stock'], ['GTA 6', 'SKU: GAME-GTA6']],
+  ['Compare GAME-GTA6 and GAME-ELDEN stock and prices.', ['compare_inventory_products'], ['SKU: GAME-GTA6', 'SKU: GAME-ELDEN', 'stock difference:', 'price difference: $10.00']]
 ];
 const from = Number(process.argv.find((arg) => arg.startsWith('--from='))?.slice(7) || 1);
-assert(Number.isInteger(from) && from >= 1 && from <= cases.length, '--from must select an existing case (1–7).');
+assert(Number.isInteger(from) && from >= 1 && from <= cases.length, `--from must select an existing case (1–${cases.length}).`);
 for (const [query, expectedTools, expectedText] of cases.slice(from - 1)) {
   const start = Date.now();
   const response = await fetch(`${manager}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }), signal: AbortSignal.timeout(180000) });

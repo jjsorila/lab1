@@ -57,7 +57,7 @@ Lab 1 establishes the extensible foundation for the **Video Game Retail & Invent
 
 ## 2. Extensible Design Patterns (Built for Lab 2, Lab 3 & Beyond)
 
-* **Repository Pattern (`inventory-be/src/repositories/productRepository.js`):** Encapsulates all Sequelize ORM queries (`findAll`, `findOne`, `Op.iLike`, `Op.gt`, `Op.eq`, `Op.lte`), applies explicit column projections and query limits, and casts PostgreSQL `DECIMAL(10,2)` price strings to `Number(product.price)` before returning plain DTOs.
+* **Repository Pattern (`inventory-be/src/repositories/productRepository.js`):** Encapsulates all Sequelize ORM queries (`findAll`, `findOne`, `Op.or`, `Op.iLike`, `Op.gt`, `Op.eq`, `Op.lte`), matches product searches by **both `name` and `sku`**, applies explicit column projections and query limits, and casts PostgreSQL `DECIMAL(10,2)` price strings to `Number(product.price)` before returning plain DTOs.
 * **Template Method (`inventory-manager/src/services/agentRunner.js`):** Centralizes the two-pass Ollama tool-calling loop, tool allow-list validation, iteration caps (`MAX_TOOL_ROUNDS = 2`), and an optional **`shortCircuit(toolResults)`** hook:
   ```js
   // Inside agentRunner.js after executing Pass 1 tools:
@@ -98,16 +98,16 @@ To prevent small local models from doing mental math on raw JSON arrays and keep
 
 ### REST Endpoints (`inventory-be` :4001)
 * `GET /api/products` — Bounded, indexed product catalog.
-* `GET /api/products/search?name=...` — Case-insensitive partial lookup (`Op.iLike`) with bounded results.
+* `GET /api/products/search?name=...` — Case-insensitive partial lookup matching **either `name` or `sku`** (`Op.or` with `Op.iLike`) with bounded results so both game titles (`"GTA 6"`) and SKUs (`"GAME-GTA6"`) resolve reliably in lookups and comparisons.
 * `GET /api/products/status/:status` — Deterministic Sequelize filtering for `in_stock` (`stock > 0`), `low_stock` (`stock > 0` and `stock <= lowStockThreshold`), and `out_of_stock` (`stock = 0`).
 * `GET /api/products/summary` — Pre-computed `totalProducts`, `totalUnits`, `totalInventoryValue` (rounded to 2 decimals via `Number`), `highestStockItem`, `lowestStockItem`, `mostExpensiveItem`, `cheapestItem`, and `outOfStockCount`.
 
 ### Inventory Agent Tools (`inventory-manager/src/tools/inventoryTools.js`)
-1. **`get_product_stock(productName)`** — Specific product lookup returning SKU, stock count, unit price, and In Stock / Low Stock / Out of Stock status.
+1. **`get_product_stock(productName)`** — Specific product lookup (accepting either game name or SKU) returning SKU, stock count, unit price, and In Stock / Low Stock / Out of Stock status.
 2. **`list_all_inventory()`** (backed by `GET /api/products`, aliased/paired with `list_products` as needed) — Lists every item in the internal catalog with SKU, stock levels, and prices.
 3. **`get_low_stock_items(threshold?)`** (backed by `GET /api/products/status/low_stock`, supporting optional `threshold` override) — Returns positive-stock low-stock items (`stock > 0` and `stock <= lowStockThreshold`, or `stock <= threshold` when overridden); out-of-stock items remain separate.
 4. **`get_inventory_by_status(status)`** — Filters items by `'in_stock' | 'low_stock' | 'out_of_stock'`.
-5. **`compare_inventory_products(productNames)`** — Compares 2+ products side-by-side with pre-computed `higherStock`, `lowerPrice`, `stockDifference`, and `priceDifference`.
+5. **`compare_inventory_products(productNames)`** — Compares 2+ products side-by-side (resolving either product names or SKUs such as `GAME-GTA6` / `GAME-ELDEN`) with pre-computed `higherStock`, `lowerPrice`, `stockDifference`, and `priceDifference`.
 6. **`get_inventory_summary()`** — Returns pre-computed totals, rankings (highest/lowest stock, most/least expensive), and out-of-stock counts.
 
 ---
@@ -119,21 +119,24 @@ You are the Inventory Manager assistant. Answer questions about product stock, p
 
 #### Guardrails & Rules
 1. **Tool-First Grounding:** Never guess, estimate, or answer stock, price, SKU, comparison, or ranking questions from memory. Always call the matching tool first.
-2. **Domain & Supplier Boundaries:** Only answer inventory-related questions; for unrelated topics (such as trivia, weather, coding, or history), politely decline without calling any tools. Internal store inventory reflects store stock and store prices only—never treat store records as supplier stock or wholesale availability.
+2. **Greetings & Domain/Supplier Boundaries:** Reply politely to simple greetings and thanks (e.g., `"hi"`, `"hello"`, `"thanks"`) without calling any tools. Only answer inventory-related questions; for unrelated topics (such as trivia, weather, coding, or history), politely decline without calling any tools. Internal store inventory reflects store stock and store prices only—never treat store records as supplier stock or wholesale availability.
 3. **Specific Item Lookup (No Unrequested Catalog Dump):** When asked about a specific item, query that item first and explicitly state whether it is **not found in the inventory database**, **Out of Stock (0 units)**, or **in stock**. Do not silently substitute a list of other products or catalog items.
 4. **Pre-Computed Values & Error Handling:** Do not perform mental math or recalculate metrics. Report pre-computed fields returned by tools (such as `higherStock`, `lowerPrice`, `totalUnits`, or `highestStockItem`) as provided. If a tool fails, times out, or lacks data, state that live inventory data is unavailable rather than guessing.
 5. **Clear, Concise Formatting:** Never output raw JSON. Keep responses concise and factual (`temperature: 0.05`)—using a single plain-prose sentence for simple lookups, and a short lead-in with a compact list only when comparing or ranking multiple items. Include key details (item name, SKU, stock count, unit price, and In Stock / Out of Stock status) clearly without clutter.
 
 #### Tool Routing
-* **Specific product lookup:** Call `get_product_stock` with the product name.
+* **Specific product lookup:** Call `get_product_stock` with the product name or SKU.
 * **Full inventory listing:** Call `list_all_inventory` when asked for all available products or everything in inventory.
 * **Low-stock items:** Call `get_low_stock_items` (with `threshold` if provided) when asked about low-stock items.
 * **Status / comparison / summary queries:** Call `get_inventory_by_status`, `compare_inventory_products`, or `get_inventory_summary` respectively as required by the query.
 
 ### Code-Level Guardrails (`src/services/guardrails.js` & `agentRunner.js`)
-* **Input & History Guardrail:** Trims whitespace, strips control characters, rejects empty prompts, caps input length at `1000` characters, and trims conversation `history` to the last `8` valid messages (`MAX_HISTORY_MESSAGES = 8`) to keep 3B context windows fast and focused.
-* **Execution Guardrail:** Enforces `MAX_TOOL_ROUNDS = 2`, validates every tool name against the agent's allow-list, and supports the optional `shortCircuit(toolResults)` hook before Pass 2.
-* **Request Tool Scoping (`inventoryAgent/queryPolicy.js`):** Narrows the allow-list for each request: a specific item can only use `get_product_stock`, full-catalog tools require a listing request, and explicit status requests supply required tool calls with the caller's threshold. Unrelated and supplier-only requests receive a boundary response without calling tools.
+* **Input & History Guardrail (`guardrails.js`):** Trims whitespace, strips control characters, rejects empty prompts, caps input length at `1000` characters, and trims conversation `history` to the last `8` valid messages (`MAX_HISTORY_MESSAGES = 8`) to keep 3B context windows fast and focused.
+* **Greeting Short-Circuit, Boundaries & Tool Scoping (`guardrails.js`):**
+  * **Greeting & Thanks Interception:** Intercepts simple greetings and thanks (e.g., `hi`, `hello`, `hey`, `good morning/afternoon/evening`, `thanks`) before invoking Ollama and returns a direct, tool-free assistant reply (`allowedTools: []`) so chat history never triggers an unintended `get_product_stock` call on a previously discussed game.
+  * **Domain & Supplier Boundary Checks:** Returns a polite boundary response without calling tools for clearly unrelated topics or supplier-only queries in Lab 1.
+  * **Per-Request Tool Allow-List Scoping:** Narrows the allow-list when appropriate—specific item lookups restrict to `get_product_stock`, full-catalog tools require a listing request, and explicit status/low-stock requests pass through any caller-specified threshold.
+* **Execution Guardrail (`agentRunner.js`):** Enforces `MAX_TOOL_ROUNDS = 2`, validates every tool name against the agent's allow-list, and supports the optional `shortCircuit(toolResults)` hook before Pass 2.
 * **Not-Found & Error Grounding:** Returns a structured `{ found: false, message }` payload when a product is absent so the model states clearly that the item is **not found in the inventory database**, and surfaces unavailable-data responses cleanly when a tool fails or times out.
 
 ---
@@ -248,7 +251,7 @@ inventory-tool-use/
 │   ├── src/
 │   │   ├── config/database.js            # Sequelize pooled connection (reads root .env)
 │   │   ├── models/Product.js             # Product model + indexed columns
-│   │   ├── repositories/productRepository.js # Indexed/lean queries + casts DECIMAL price to Number()
+│   │   ├── repositories/productRepository.js # Indexed/lean queries (name OR sku search) + casts DECIMAL price to Number()
 │   │   ├── services/productService.js
 │   │   ├── controllers/productController.js
 │   │   ├── routes/productRoutes.js
@@ -256,13 +259,13 @@ inventory-tool-use/
 │   │   └── server.js                     # Syncs schema + runs idempotent seed when SEED_ON_START=true
 │   └── tests/
 │       └── services/
-│           ├── productRepository.test.js
+│           ├── productRepository.test.js # Includes name + SKU search coverage
 │           └── productService.test.js
 ├── inventory-manager/                    # Single-Agent Middle Tier (:4002)
 │   ├── src/
 │   │   ├── tools/inventoryTools.js       # Deterministic inventory tools (get_product_stock, list_all_inventory, get_low_stock_items, etc.)
 │   │   ├── services/
-│   │   │   ├── guardrails.js             # Input validation + MAX_HISTORY_MESSAGES = 8 cap
+│   │   │   ├── guardrails.js             # Input/history validation, greeting short-circuit, domain boundaries & tool scoping
 │   │   │   ├── ollamaService.js          # Supports modelOverride & OLLAMA_DISABLE_THINKING
 │   │   │   ├── agentRunner.js            # 2-pass tool loop + optional shortCircuit(toolResults) hook
 │   │   │   ├── inventoryClientService.js
@@ -274,7 +277,7 @@ inventory-tool-use/
 │   │   └── app.js                        # GET /api/health returns live root .env agent/model config
 │   └── tests/
 │       └── services/
-│           ├── guardrails.test.js
+│           ├── guardrails.test.js        # Covers input/history cap, greeting interception, domain boundaries & tool scoping
 │           ├── ollamaService.test.js
 │           ├── agentRunner.test.js       # Includes tests for shortCircuit(toolResults) hook
 │           ├── inventoryClientService.test.js

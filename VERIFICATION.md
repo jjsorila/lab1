@@ -1,5 +1,14 @@
 # Lab 1 verification
 
+## SKU search and greeting revision — 2026-11-30
+
+- Applied the latest plan changes: case-insensitive, escaped name-or-SKU searches via Sequelize `Op.or` / `Op.iLike`; exact SKU resolution in inventory tools; SKU and mixed-identifier comparisons; and rejection of two identifiers for the same product.
+- `guardrails.js` now intercepts standalone greetings and thanks before Ollama with `allowedTools: []`. Domain checks and tool scoping are accessed through guardrails while reusing the existing injected inventory query policy. Substantive inventory questions prefixed with a greeting still proceed to their tool.
+- Backend verification: **53 tests passed** in 11 files, with **100% statements, branches, functions, and lines** across the measured service scope. `git diff --check` passed.
+- Live checks: all five seeded SKUs resolved through case-insensitive search; existing REST, threshold, and domain checks passed; seven greetings/thanks with prior SKU history returned direct replies without tools or an active model event.
+- Real Ollama checks passed for `Check stock for GAME-GTA6` (3 units, $69.99, In Stock / Low Stock) and `Compare GAME-GTA6 and GAME-ELDEN` (Elden Ring higher stock by 22 units and lower price by $10). Live response times were approximately 39 and 25 seconds.
+- The light theme was retained. No frontend tests or changes were needed. Temporary verification servers were stopped; no GitHub push was performed.
+
 ## Plan revision — 2026-11-30
 
 Applied the revised `Lab 1 PLAN.md`, preserving the user's renamed plan file and confirmed light-theme preference. No frontend source changes or deep frontend checks were needed for this revision.

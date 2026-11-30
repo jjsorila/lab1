@@ -19,7 +19,7 @@ export function createProductRepository({ Product }) {
     },
     async search(name, { limit } = {}) {
       const escaped = name.replace(/[\\%_]/g, '\\$&');
-      return (await Product.findAll({ ...read, where: { name: { [Op.iLike]: `%${escaped}%` } }, order: [['id', 'ASC']], limit: boundedLimit(limit) })).map(dto);
+      return (await Product.findAll({ ...read, where: { [Op.or]: [{ name: { [Op.iLike]: `%${escaped}%` } }, { sku: { [Op.iLike]: `%${escaped}%` } }] }, order: [['id', 'ASC']], limit: boundedLimit(limit) })).map(dto);
     },
     async findBySku(sku) { return dto(await Product.findOne({ ...read, where: { sku: { [Op.eq]: sku } } })); },
     async byStatus(status, { limit, after = 0, threshold } = {}) {

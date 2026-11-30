@@ -27,7 +27,7 @@ The development servers bind to loopback. The portal uses Vite's `/api` proxy to
 | `npm run test:coverage` | Combined backend service coverage, with a 90% threshold on all four metrics |
 | `npm run build` | Build React for production |
 
-With the app running, `node --env-file=.env scripts/verify-local.js` checks the live REST contract, threshold validation, and domain boundaries. Add `--chat` to exercise seven real Ollama queries and validate SSE ordering, tools, reply facts, and completion. This is an opt-in live check, not part of the isolated Vitest suite.
+With the app running, `node --env-file=.env scripts/verify-local.js` checks the live REST contract, name/SKU searches, threshold validation, domain boundaries, and greetings after inventory history. Add `--chat` to exercise nine real Ollama queries and validate SSE ordering, tools, reply facts, and completion. Use `--from=8` with `--chat` to run only the two SKU chat cases. This is an opt-in live check, not part of the isolated Vitest suite.
 
 Press Ctrl+C to stop. Each workspace also has its own `npm start` script. The root launcher executes Node directly rather than relying on OS-specific shell command syntax.
 
@@ -39,6 +39,8 @@ The root `.env.example` documents ports, connection pooling, model names, and fu
 
 The Inventory Manager uses temperature 0.05. Unrelated topics are declined without tool calls, and store stock/prices are never presented as supplier or wholesale data. Specific-item questions expose only the product lookup tool, so a catalog listing cannot replace a missing-item answer. Simple lookups return one sentence containing the item name, SKU, stock status, count, and unit price. Failed or incomplete live data produces an unavailable-data reply rather than guessed or partial facts.
 
+`guardrails.js` intercepts standalone greetings and thanks before Ollama, even after a product discussion, with an empty tool allow-list. Messages such as “Hi, how many GAME-GTA6 copies are left?” still follow normal inventory routing. Guardrails also centralize domain checks and delegate request-specific scoping to the injected inventory query policy.
+
 ## APIs
 
 Backend at `http://localhost:4001`:
@@ -46,7 +48,7 @@ Backend at `http://localhost:4001`:
 | Endpoint | Result |
 | --- | --- |
 | `GET /api/products?limit=50&after=0` | Catalog page, ascending ID |
-| `GET /api/products/search?name=Elden` | Literal, case-insensitive partial name search |
+| `GET /api/products/search?name=Elden` | Literal, case-insensitive partial name or SKU search |
 | `GET /api/products/status/in_stock` | All positive stock, including low stock |
 | `GET /api/products/status/low_stock` | Positive stock at or below its per-item threshold |
 | `GET /api/products/status/low_stock?threshold=10` | Positive stock at or below the supplied threshold |
@@ -56,6 +58,8 @@ Backend at `http://localhost:4001`:
 Catalog and status endpoints accept `limit` (default 50, maximum 100) and `after` (last ID from the preceding page). The manager collects pages so catalog tools do not silently omit records. A 10,000-item tool safety limit raises an explicit error rather than returning a partial result. Search returns at most 100 results; ambiguous partial names prompt clarification. Summary scans bounded keyset pages in one repeatable-read snapshot and computes value in integer cents. Ties in summary rankings resolve to the lowest ID. Comparison tools report ties explicitly and return every pair for 2–10 distinct products.
 
 `get_low_stock_items(threshold?)` uses the low-stock status endpoint. Optional thresholds must be integers from 0 to 2147483647 and are only accepted for `low_stock`; zero-stock games remain out of stock. An override changes the query filter, not a product's stored threshold or its reported stock status. `list_all_inventory()` lists the full catalog; `list_products()` remains a compatibility alias. The remaining tools are `get_product_stock`, `get_inventory_by_status`, `compare_inventory_products`, and `get_inventory_summary`.
+
+`get_product_stock(productName)` and `compare_inventory_products(productNames)` accept game titles, SKUs, or mixed identifiers. Searches use Sequelize `Op.or` with escaped `Op.iLike` patterns on both `name` and `sku`. Exact SKU matches are resolved before ambiguous partial matches. A name and SKU resolving to the same product cannot count as two comparison items.
 
 Indexes cover unique SKU, stock, category, price, name, and `(stock, lowStockThreshold)`. B-tree indexes cannot guarantee accelerated arbitrary substring `ILIKE` searches or comparisons between two columns; PostgreSQL may prefer sequential scans, especially for the five-row seed catalog. For a substantially larger catalog, evaluate `pg_trgm` with a migration and production query plans.
 

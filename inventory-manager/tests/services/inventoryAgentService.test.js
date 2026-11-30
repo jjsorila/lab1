@@ -19,6 +19,17 @@ it('declines unrelated and supplier questions without calling the runner or tool
   expect(await agent.handleQuery('What is supplier stock for GTA 6?')).toMatchObject({ reply: expect.stringContaining('supplier stock'), toolsUsed: [] });
   expect(agentRunner.run).not.toHaveBeenCalled(); expect(onStatus).not.toHaveBeenCalled();
 });
+it('answers greetings and thanks without consulting Ollama or previous product history', async () => {
+  const agentRunner = { run: vi.fn() }; const onStatus = vi.fn(); const onTool = vi.fn();
+  const tools = { definitions: [{ function: { name: 'get_product_stock' } }], handlers: { get_product_stock: vi.fn() } };
+  const agent = createInventoryAgentService({ agentRunner, tools, env: {} });
+  const history = [{ role: 'user', content: 'Check GAME-GTA6 stock' }, { role: 'assistant', content: 'GTA 6 has 3 units.' }];
+  for (const query of ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening', 'thanks']) {
+    const response = await agent.handleQuery(query, history, { onStatus, onTool });
+    expect(response.toolsUsed).toEqual([]); expect(response.reply).toMatch(/Hello|welcome/);
+  }
+  expect(agentRunner.run).not.toHaveBeenCalled(); expect(onStatus).not.toHaveBeenCalled(); expect(onTool).not.toHaveBeenCalled(); expect(tools.handlers.get_product_stock).not.toHaveBeenCalled();
+});
 it('reports unavailable data on failures, preserves cancellation, and suppresses partial answers', async () => {
   const agentRunner = { run: vi.fn(async ({ onTool }) => { await onTool({ name: 'get_product_stock', result: { found: false, message: 'Missing' } }); throw new Error('timeout'); }) };
   const agent = createInventoryAgentService({ agentRunner, tools: { definitions: [], handlers: {} }, model: 'test' });
