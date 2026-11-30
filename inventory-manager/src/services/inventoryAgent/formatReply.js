@@ -22,3 +22,26 @@ export function formatInventoryReply(executed) {
     }
   }).filter(Boolean).join('\n\n');
 }
+
+// Accept natural phrasing for a single lookup only when its key facts agree.
+// Complex comparisons/totals keep the deterministic formatter as their fallback.
+export function selectInventoryReply(reply, executed) {
+  if (!executed.length) return reply;
+  const fallback = formatInventoryReply(executed);
+  if (executed.length !== 1 || executed[0].name !== 'get_product_stock' || !executed[0].result.found || typeof reply !== 'string' || /^(?:\s*```|\s*[\[{])/.test(reply)) return fallback;
+  const product = executed[0].result.product;
+  const text = reply.replace(/[*_`]/g, '').trim();
+  const lower = text.toLowerCase();
+  if (!lower.includes(product.name.toLowerCase()) || !lower.includes(product.sku.toLowerCase())) return fallback;
+  const stock = new RegExp(`\\b(?:${product.stock}|${product.stock.toLocaleString('en-US')})\\s+(?:units|copies)\\b`, 'i');
+  const price = new RegExp(`\\$${product.price.toFixed(2).replace('.', '\\.')}([^\\d]|$)`);
+  if (!stock.test(text) || !price.test(text)) return fallback;
+  const out = /out[ -]of[ -]stock/i.test(text);
+  const low = /low[ -]stock/i.test(text);
+  const inStock = /in[ -]stock/i.test(text) && !/\b(not|no longer)\s+in[ -]stock/i.test(text);
+  if (product.status === 'out_of_stock' ? !out : product.status === 'low_stock' ? !low || out : !inStock || low || out) return fallback;
+  const remaining = lower.replaceAll(product.sku.toLowerCase(), '').replaceAll(product.name.toLowerCase(), '');
+  const values = (remaining.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) || []).map((value) => Number(value.replaceAll(',', '')));
+  if (/-\s*\$?\s*\d/.test(remaining) || values.some((value) => value !== product.stock && value !== product.price)) return fallback;
+  return text;
+}

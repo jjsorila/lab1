@@ -4,10 +4,13 @@ it('sends configurable models, temperature and disabled thinking to Ollama', asy
   const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: { role: 'assistant', content: 'ok' } }) });
   const env = { OLLAMA_BASE_URL: 'http://ollama', INVENTORY_MODEL: 'local-tool-model', OLLAMA_DISABLE_THINKING: 'true', OLLAMA_TIMEOUT_MS: '10000' };
   const service = createOllamaService({ fetchImpl, env });
-  expect(await service.chat({ messages: [], tools: [{ type: 'function' }], modelOverride: 'override', signal: new AbortController().signal })).toMatchObject({ content: 'ok' });
+  expect(await service.chat({ messages: [], tools: [{ type: 'function' }], modelOverride: 'override', temperature: 0, signal: new AbortController().signal })).toMatchObject({ content: 'ok' });
   const [url, options] = fetchImpl.mock.lastCall; expect(url).toBe('http://ollama/api/chat');
-  expect(JSON.parse(options.body)).toMatchObject({ model: 'override', think: false, stream: false, options: { temperature: 0.05 }, tools: [{ type: 'function' }] });
+  expect(JSON.parse(options.body)).toMatchObject({ model: 'override', think: false, stream: false, options: { temperature: 0 }, tools: [{ type: 'function' }] });
   await service.chat({ messages: [] }); expect(JSON.parse(fetchImpl.mock.lastCall[1].body).model).toBe('local-tool-model');
+  expect(JSON.parse(fetchImpl.mock.lastCall[1].body).options.temperature).toBe(0.25);
+  await service.chat({ messages: [], temperature: 0.6 }); expect(JSON.parse(fetchImpl.mock.lastCall[1].body).options.temperature).toBe(0.6);
+  for (const temperature of [-1, NaN, Infinity, '0']) await expect(service.chat({ messages: [], temperature })).rejects.toThrow('temperature');
 });
 it('omits unsupported options when not configured and reports bad responses', async () => {
   const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ message: {} }) });

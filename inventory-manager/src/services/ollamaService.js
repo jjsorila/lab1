@@ -1,10 +1,11 @@
 export function createOllamaService({ fetchImpl = fetch, env = process.env } = {}) {
   return {
-    async chat({ messages, tools, modelOverride, signal }) {
+    async chat({ messages, tools, modelOverride, temperature = 0.25, signal }) {
+      if (!Number.isFinite(temperature) || temperature < 0) throw new RangeError('temperature must be a finite nonnegative number.');
       const response = await fetchImpl(`${env.OLLAMA_BASE_URL || 'http://localhost:11434'}/api/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.any([AbortSignal.timeout(Number(env.OLLAMA_TIMEOUT_MS || 120000)), ...signal ? [signal] : []]),
-        body: JSON.stringify({ model: modelOverride || env.INVENTORY_MODEL, messages, stream: false, options: { temperature: 0.05 },
+        body: JSON.stringify({ model: modelOverride || env.INVENTORY_MODEL, messages, stream: false, options: { temperature },
           ...tools?.length ? { tools } : {}, ...env.OLLAMA_DISABLE_THINKING === 'true' ? { think: false } : {} })
       });
       if (!response.ok) throw new Error(`Ollama request failed (${response.status}). Check the configured model is installed.`);

@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { formatInventoryReply } from '../../src/services/inventoryAgent/formatReply.js';
+import { formatInventoryReply, selectInventoryReply } from '../../src/services/inventoryAgent/formatReply.js';
 const product = { name: 'Game', sku: 'GAME-001', price: 10, stock: 0, status: 'out_of_stock' };
 const format = (name, result) => formatInventoryReply([{ name, result }]);
 it('formats verified catalog, status and lookup results including empty and ambiguous matches', () => {
@@ -26,4 +26,39 @@ it('formats totals and all ranking fields, including an empty catalog', () => {
   const text = format('get_inventory_summary', result); expect(text).toContain('Total inventory value: $0.00'); expect(text).toContain('Game ($10.00)'); expect(text).toContain('Game (0 units)');
   for (const key of ['highestStockItem', 'lowestStockItem', 'mostExpensiveItem', 'cheapestItem']) result[key] = null;
   expect(format('get_inventory_summary', result)).toContain('Highest stock: None');
+});
+it('retains natural single-item wording when all lookup facts match the tool', () => {
+  const product = { name: 'GTA 6', sku: 'GAME-GTA6', stock: 3, price: 69.99, status: 'low_stock' };
+  const executed = [{ name: 'get_product_stock', result: { found: true, product } }];
+  const reply = 'We have 3 units of GTA 6 (SKU: GAME-GTA6) at $69.99 each — in stock, but low stock.';
+  expect(selectInventoryReply(reply, executed)).toBe(reply);
+  expect(selectInventoryReply('Hello, how can I help?', [])).toBe('Hello, how can I help?');
+  const namedGame = [{ name: 'get_product_stock', result: { found: true, product: { name: 'Game', sku: 'GAME-001', stock: 0, price: 10, status: 'out_of_stock' } } }];
+  const shortReply = 'Game (GAME-001) has 0 units and is out of stock at $10.00 per unit.';
+  expect(selectInventoryReply(shortReply, namedGame)).toBe(shortReply);
+  const zero = [{ name: 'get_product_stock', result: { found: true, product: { ...product, stock: 0, status: 'out_of_stock' } } }];
+  const out = 'GTA 6 (GAME-GTA6) is out of stock: 0 units at $69.99 per unit.';
+  expect(selectInventoryReply(out, zero)).toBe(out);
+  const stocked = [{ name: 'get_product_stock', result: { found: true, product: { ...product, stock: 1000, status: 'in_stock' } } }];
+  const inStock = 'GTA 6 (GAME-GTA6) is in stock: 1,000 units at $69.99 per unit.';
+  expect(selectInventoryReply(inStock, stocked)).toBe(inStock);
+});
+it('falls back for incorrect counts, prices, identifiers, statuses or ungrounded numbers', () => {
+  const product = { name: 'GTA 6', sku: 'GAME-GTA6', stock: 3, price: 69.99, status: 'low_stock' };
+  const executed = [{ name: 'get_product_stock', result: { found: true, product } }];
+  const good = 'GTA 6 (GAME-GTA6) is low stock with 3 units at $69.99 each.';
+  for (const reply of [undefined, '{"stock":3}', '```json\n{}\n```', good.replace('GTA 6', 'Other Game'), good.replace('GAME-GTA6', 'OTHER-SKU'), good.replace('3 units', '999 units'), good.replace('$69.99', '$9.99'), good.replace('low stock', 'out of stock'), good.replace('low stock', 'in stock'), `${good} Another 999 arrive soon.`, good.replace('3 units', '-3 units')]) {
+    expect(selectInventoryReply(reply, executed)).toBe(formatInventoryReply(executed));
+  }
+  const zero = [{ name: 'get_product_stock', result: { found: true, product: { ...product, stock: 0, status: 'out_of_stock' } } }];
+  expect(selectInventoryReply(good.replace('3 units', '0 units'), zero)).toBe(formatInventoryReply(zero));
+  const stocked = [{ name: 'get_product_stock', result: { found: true, product: { ...product, status: 'in_stock' } } }];
+  for (const status of ['low stock', 'not in stock', 'out of stock']) expect(selectInventoryReply(good.replace('low stock', status), stocked)).toBe(formatInventoryReply(stocked));
+});
+it('keeps missing-product and aggregate replies grounded in precomputed fields', () => {
+  const missing = [{ name: 'get_product_stock', result: { found: false, message: 'Not found in the inventory database.' } }];
+  expect(selectInventoryReply('It is available!', missing)).toBe('Not found in the inventory database.');
+  const catalog = [{ name: 'list_all_inventory', result: { products: [product] } }];
+  expect(selectInventoryReply('Everything is in stock.', catalog)).toBe(formatInventoryReply(catalog));
+  expect(selectInventoryReply('invented', [...catalog, ...catalog])).toBe(formatInventoryReply([...catalog, ...catalog]));
 });

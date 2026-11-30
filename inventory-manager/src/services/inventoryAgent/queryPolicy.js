@@ -2,10 +2,10 @@ const scopeReply = 'I can only help with this store’s inventory, stock, pricin
 const supplierReply = 'I can check this store’s stock and retail prices, but supplier stock and wholesale availability are not available in this inventory system.';
 const call = (name, args = {}) => ({ function: { name, arguments: args } });
 
-export function createInventoryQueryPolicyService() {
+export function createInventoryQueryPolicyService({ allowSuppliers = false } = {}) {
   return {
     evaluate(query) {
-      if (/\b(suppliers?|wholesale|wholesalers?|vendors?)\b/i.test(query)) return { reply: supplierReply };
+      if (!allowSuppliers && /\b(suppliers?|wholesale|wholesalers?|vendors?)\b/i.test(query)) return { reply: supplierReply };
       const inventoryTopic = /\b(stock|inventory|catalog|sku|prices?|pricing|availability|units|copies|games?|products?|items?)\b/i.test(query);
       const unrelated = /\b(weather|forecast|trivia|capital|president|history|jokes?|recipes?|coding|programming)\b|\bwrite\b.{0,40}\b(code|script|function|poem|essay)\b|\bwhat is\s+\d+\s*[+*/-]\s*\d+/i.test(query);
       if ((unrelated && !inventoryTopic) || /\bwrite\b.{0,40}\b(code|script|function|poem|essay)\b/i.test(query)) return { reply: scopeReply };

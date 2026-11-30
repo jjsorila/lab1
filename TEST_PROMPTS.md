@@ -21,7 +21,8 @@ Run `npm start` with PostgreSQL and Ollama running, then open http://localhost:5
 | Check stock for GAME-GTA6 | Resolves the SKU to GTA 6, rather than reporting it missing |
 | Compare GAME-GTA6 and GAME-ELDEN | Same comparison as using the game titles, with both SKUs present |
 | Compare GTA 6 and GAME-ELDEN | Accepts mixed title/SKU identifiers |
-| Hi / hello / hey / good morning / thanks | Friendly, tool-free response even after a previous game lookup; no active model status or repeated inventory facts |
+| Hi / hello / hey / good morning / thanks | Natural Ollama reply at 0.25 with no tools or repeated inventory facts; active model badge resets to Ready |
+| Who are you? / What can you do? | Concise assistant introduction/capabilities in the model's own words, with no lookup or catalog dump |
 | Hi, how many GAME-GTA6 copies are left? | Performs the real lookup; the greeting does not hide the inventory question |
 | What is the weather? | Politely declines without calling tools |
 | What is supplier stock for GTA 6? | Explains that supplier stock/wholesale availability is unavailable; does not return store data as supplier data |

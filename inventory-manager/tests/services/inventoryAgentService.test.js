@@ -19,16 +19,18 @@ it('declines unrelated and supplier questions without calling the runner or tool
   expect(await agent.handleQuery('What is supplier stock for GTA 6?')).toMatchObject({ reply: expect.stringContaining('supplier stock'), toolsUsed: [] });
   expect(agentRunner.run).not.toHaveBeenCalled(); expect(onStatus).not.toHaveBeenCalled();
 });
-it('answers greetings and thanks without consulting Ollama or previous product history', async () => {
-  const agentRunner = { run: vi.fn() }; const onStatus = vi.fn(); const onTool = vi.fn();
+it('sends greetings and meta-questions to the runner without tools or prior inventory history', async () => {
+  const agentRunner = { run: vi.fn().mockResolvedValue({ reply: 'Hi there, what would you like to check?', toolsUsed: [] }) }; const onStatus = vi.fn(); const onTool = vi.fn();
   const tools = { definitions: [{ function: { name: 'get_product_stock' } }], handlers: { get_product_stock: vi.fn() } };
-  const agent = createInventoryAgentService({ agentRunner, tools, env: {} });
+  const agent = createInventoryAgentService({ agentRunner, tools, model: 'test' });
   const history = [{ role: 'user', content: 'Check GAME-GTA6 stock' }, { role: 'assistant', content: 'GTA 6 has 3 units.' }];
-  for (const query of ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening', 'thanks']) {
+  for (const query of ['hi', 'hello', 'hey', 'good morning', 'good afternoon', 'good evening', 'thanks', 'who are you?', 'what can you do?']) {
     const response = await agent.handleQuery(query, history, { onStatus, onTool });
-    expect(response.toolsUsed).toEqual([]); expect(response.reply).toMatch(/Hello|welcome/);
+    expect(response.toolsUsed).toEqual([]); expect(response.reply).toBe('Hi there, what would you like to check?');
+    expect(agentRunner.run.mock.lastCall[0]).toMatchObject({ allowedTools: [], history: [], tools: { definitions: [], handlers: {} }, toolTemperature: 0, replyTemperature: 0.25 });
+    expect(agentRunner.run.mock.lastCall[0].systemPrompt).not.toContain('GAME-GTA6');
   }
-  expect(agentRunner.run).not.toHaveBeenCalled(); expect(onStatus).not.toHaveBeenCalled(); expect(onTool).not.toHaveBeenCalled(); expect(tools.handlers.get_product_stock).not.toHaveBeenCalled();
+  expect(agentRunner.run).toHaveBeenCalledTimes(9); expect(onStatus).toHaveBeenCalledTimes(9); expect(onTool).not.toHaveBeenCalled(); expect(tools.handlers.get_product_stock).not.toHaveBeenCalled();
 });
 it('reports unavailable data on failures, preserves cancellation, and suppresses partial answers', async () => {
   const agentRunner = { run: vi.fn(async ({ onTool }) => { await onTool({ name: 'get_product_stock', result: { found: false, message: 'Missing' } }); throw new Error('timeout'); }) };

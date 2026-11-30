@@ -49,8 +49,11 @@ Lab 1 establishes the extensible foundation for the **Video Game Retail & Invent
                   +--------------------+
 ```
 
-### Model Strategy (Swappable via Root `.env`)
-* **Inventory Agent:** Configured via **`INVENTORY_MODEL`** in the root `./.env` (default: **`llama3.2:3b`**, `temperature: 0.05`, ~2.0 GB).
+### Model Strategy & Split-Temperature Sweet Spot (Swappable via Root `.env`)
+* **Inventory Agent:** Configured via **`INVENTORY_MODEL`** in the root `./.env` (default: **`llama3.2:3b`**, ~2.0 GB).
+* **Split Temperature (`agentRunner.js`):**
+  * **Pass 1 — Tool Selection (`temperature: 0.0`):** Keeps tool names and arguments strictly deterministic so small local models select the right tool and parameters reliably.
+  * **Pass 2 — Final Reply & Conversational Chat (`temperature: 0.25`):** Low enough to prevent hallucinated numbers when tool data is in context, while giving the assistant natural phrasing variety so it feels like a real assistant rather than a canned script.
 * **Model Swapping:** Swap `INVENTORY_MODEL` to any tool-capable Ollama model (`llama3.1:8b`, `qwen2.5:3b`, `qwen3:1.7b`, `phi4-mini`, etc.) in root `.env` with zero code changes. `ollamaService.js` passes `think: false` when `OLLAMA_DISABLE_THINKING=true` so reasoning models stay fast.
 
 ---
@@ -58,7 +61,7 @@ Lab 1 establishes the extensible foundation for the **Video Game Retail & Invent
 ## 2. Extensible Design Patterns (Built for Lab 2, Lab 3 & Beyond)
 
 * **Repository Pattern (`inventory-be/src/repositories/productRepository.js`):** Encapsulates all Sequelize ORM queries (`findAll`, `findOne`, `Op.or`, `Op.iLike`, `Op.gt`, `Op.eq`, `Op.lte`), matches product searches by **both `name` and `sku`**, applies explicit column projections and query limits, and casts PostgreSQL `DECIMAL(10,2)` price strings to `Number(product.price)` before returning plain DTOs.
-* **Template Method (`inventory-manager/src/services/agentRunner.js`):** Centralizes the two-pass Ollama tool-calling loop, tool allow-list validation, iteration caps (`MAX_TOOL_ROUNDS = 2`), and an optional **`shortCircuit(toolResults)`** hook:
+* **Template Method (`inventory-manager/src/services/agentRunner.js`):** Centralizes the two-pass Ollama tool-calling loop with split temperatures (`toolTemperature = 0.0`, `replyTemperature = 0.25`), tool allow-list validation (including `allowedTools: []` for tool-free conversational turns), iteration caps (`MAX_TOOL_ROUNDS = 2`), and an optional **`shortCircuit(toolResults)`** hook:
   ```js
   // Inside agentRunner.js after executing Pass 1 tools:
   if (typeof shortCircuit === 'function') {
@@ -112,17 +115,17 @@ To prevent small local models from doing mental math on raw JSON arrays and keep
 
 ---
 
-## 4. Rules & Guardrails (Anti-Hallucination & Tool Routing)
+## 4. Rules & Guardrails (Deterministic Data, Natural Conversation)
 
 ### System Role & Guardrails (`inventoryAgent/prompt.js`)
-You are the Inventory Manager assistant. Answer questions about product stock, pricing, and availability using **ONLY** the provided tools and their returned data.
+You are the Inventory Manager assistant for a video game store. Answer questions about internal store stock, pricing, and availability using **ONLY** the provided tools and their returned data, while speaking in a natural, helpful tone.
 
 #### Guardrails & Rules
-1. **Tool-First Grounding:** Never guess, estimate, or answer stock, price, SKU, comparison, or ranking questions from memory. Always call the matching tool first.
-2. **Greetings & Domain/Supplier Boundaries:** Reply politely to simple greetings and thanks (e.g., `"hi"`, `"hello"`, `"thanks"`) without calling any tools. Only answer inventory-related questions; for unrelated topics (such as trivia, weather, coding, or history), politely decline without calling any tools. Internal store inventory reflects store stock and store prices only—never treat store records as supplier stock or wholesale availability.
+1. **Tool-First Grounding (Inventory Queries Only):** Call a tool only when the user asks about product stock, prices, availability, comparisons, or summaries—never guess, estimate, or answer inventory facts from memory. For greetings, thanks, or questions about who you are and what you can help with, reply naturally and concisely without calling any tools.
+2. **Domain & Supplier Boundaries:** Only answer inventory-related questions and basic assistant/greeting interactions; for unrelated topics (such as trivia, weather, coding, or history), politely decline without calling any tools. Internal store inventory reflects store stock and store prices only—never treat store records as supplier stock or wholesale availability.
 3. **Specific Item Lookup (No Unrequested Catalog Dump):** When asked about a specific item, query that item first and explicitly state whether it is **not found in the inventory database**, **Out of Stock (0 units)**, or **in stock**. Do not silently substitute a list of other products or catalog items.
 4. **Pre-Computed Values & Error Handling:** Do not perform mental math or recalculate metrics. Report pre-computed fields returned by tools (such as `higherStock`, `lowerPrice`, `totalUnits`, or `highestStockItem`) as provided. If a tool fails, times out, or lacks data, state that live inventory data is unavailable rather than guessing.
-5. **Clear, Concise Formatting:** Never output raw JSON. Keep responses concise and factual (`temperature: 0.05`)—using a single plain-prose sentence for simple lookups, and a short lead-in with a compact list only when comparing or ranking multiple items. Include key details (item name, SKU, stock count, unit price, and In Stock / Out of Stock status) clearly without clutter.
+5. **Natural, Concise Formatting:** Never output raw JSON. Keep responses natural, concise, and strictly factual—using plain, conversational prose for simple lookups and greetings, and a short lead-in with a compact list only when comparing or ranking multiple items. Include key details (item name, SKU, stock count, unit price, and In Stock / Low Stock / Out of Stock status) clearly without robotic repetition.
 
 #### Tool Routing
 * **Specific product lookup:** Call `get_product_stock` with the product name or SKU.
@@ -132,11 +135,11 @@ You are the Inventory Manager assistant. Answer questions about product stock, p
 
 ### Code-Level Guardrails (`src/services/guardrails.js` & `agentRunner.js`)
 * **Input & History Guardrail (`guardrails.js`):** Trims whitespace, strips control characters, rejects empty prompts, caps input length at `1000` characters, and trims conversation `history` to the last `8` valid messages (`MAX_HISTORY_MESSAGES = 8`) to keep 3B context windows fast and focused.
-* **Greeting Short-Circuit, Boundaries & Tool Scoping (`guardrails.js`):**
-  * **Greeting & Thanks Interception:** Intercepts simple greetings and thanks (e.g., `hi`, `hello`, `hey`, `good morning/afternoon/evening`, `thanks`) before invoking Ollama and returns a direct, tool-free assistant reply (`allowedTools: []`) so chat history never triggers an unintended `get_product_stock` call on a previously discussed game.
-  * **Domain & Supplier Boundary Checks:** Returns a polite boundary response without calling tools for clearly unrelated topics or supplier-only queries in Lab 1.
+* **Natural Conversational Mode, Boundaries & Tool Scoping (`guardrails.js`):**
+  * **Tool-Free Conversational Turns (`allowedTools: []`):** Instead of returning a hardcoded, robotic canned string for greetings, thanks, or assistant meta-questions (e.g., `"hi"`, `"hello"`, `"thanks"`, `"who are you?"`, `"what can you do?"`), `guardrails.js` routes those turns to Ollama with **`allowedTools: []`** and `replyTemperature: 0.25`. This lets the model respond naturally in its own words while making it impossible to fire spurious tool calls (such as `get_product_stock("assistant")` or grabbing a prior game from chat history).
+  * **Domain & Supplier Boundary Checks:** Returns a polite boundary response without calling tools for clearly unrelated topics or supplier-only queries in Lab 1 (configurable via `{ allowSuppliers: false }` so Labs 2 and 3 can enable supplier/FAQ routing cleanly).
   * **Per-Request Tool Allow-List Scoping:** Narrows the allow-list when appropriate—specific item lookups restrict to `get_product_stock`, full-catalog tools require a listing request, and explicit status/low-stock requests pass through any caller-specified threshold.
-* **Execution Guardrail (`agentRunner.js`):** Enforces `MAX_TOOL_ROUNDS = 2`, validates every tool name against the agent's allow-list, and supports the optional `shortCircuit(toolResults)` hook before Pass 2.
+* **Execution Guardrail (`agentRunner.js`):** Runs Pass 1 tool selection at `temperature: 0.0` and Pass 2 / conversational replies at `temperature: 0.25`, enforces `MAX_TOOL_ROUNDS = 2`, validates every tool name against the agent's allow-list, and supports the optional `shortCircuit(toolResults)` hook before Pass 2.
 * **Not-Found & Error Grounding:** Returns a structured `{ found: false, message }` payload when a product is absent so the model states clearly that the item is **not found in the inventory database**, and surfaces unavailable-data responses cleanly when a tool fails or times out.
 
 ---
@@ -265,9 +268,9 @@ inventory-tool-use/
 │   ├── src/
 │   │   ├── tools/inventoryTools.js       # Deterministic inventory tools (get_product_stock, list_all_inventory, get_low_stock_items, etc.)
 │   │   ├── services/
-│   │   │   ├── guardrails.js             # Input/history validation, greeting short-circuit, domain boundaries & tool scoping
-│   │   │   ├── ollamaService.js          # Supports modelOverride & OLLAMA_DISABLE_THINKING
-│   │   │   ├── agentRunner.js            # 2-pass tool loop + optional shortCircuit(toolResults) hook
+│   │   │   ├── guardrails.js             # Input/history validation, tool-free conversational routing (allowedTools: []), boundaries & tool scoping
+│   │   │   ├── ollamaService.js          # Supports modelOverride, per-pass temperature & OLLAMA_DISABLE_THINKING
+│   │   │   ├── agentRunner.js            # 2-pass tool loop (0.0 tool pass / 0.25 reply pass) + optional shortCircuit(toolResults) hook
 │   │   │   ├── inventoryClientService.js
 │   │   │   └── inventoryAgent/
 │   │   │       ├── inventoryAgentService.js
@@ -277,9 +280,9 @@ inventory-tool-use/
 │   │   └── app.js                        # GET /api/health returns live root .env agent/model config
 │   └── tests/
 │       └── services/
-│           ├── guardrails.test.js        # Covers input/history cap, greeting interception, domain boundaries & tool scoping
+│           ├── guardrails.test.js        # Covers input/history cap, allowedTools: [] conversational turns, boundaries & tool scoping
 │           ├── ollamaService.test.js
-│           ├── agentRunner.test.js       # Includes tests for shortCircuit(toolResults) hook
+│           ├── agentRunner.test.js       # Includes tests for split temperatures, allowedTools: [] & shortCircuit(toolResults) hook
 │           ├── inventoryClientService.test.js
 │           └── inventoryAgentService.test.js
 └── inventory-fe/                         # React + Vite Chat Portal (:5173) — No automated UI tests

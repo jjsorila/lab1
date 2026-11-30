@@ -3,7 +3,7 @@ import { createAgentRunnerService } from '../../src/services/agentRunner.js';
 const call = (name = 'stock', args = {}) => ({ role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: args } }] });
 function setup() {
   const ollamaService = { chat: vi.fn() };
-  const tools = { definitions: [{ type: 'function' }], handlers: { stock: vi.fn().mockResolvedValue({ stock: 3 }) } };
+  const tools = { definitions: [{ type: 'function', function: { name: 'stock' } }], handlers: { stock: vi.fn().mockResolvedValue({ stock: 3 }) } };
   const run = (options = {}) => createAgentRunnerService({ ollamaService }).run({ model: 'test', systemPrompt: 'rules', query: 'stock', tools, ...options });
   return { ollamaService, tools, run };
 }
@@ -15,6 +15,8 @@ describe('agent runner', () => {
     expect(tools.handlers.stock).toHaveBeenCalledWith({ productName: 'Game' }, { signal: undefined });
     expect(ollamaService.chat.mock.lastCall[0].messages.at(-1)).toEqual({ role: 'tool', tool_name: 'stock', content: '{"stock":3}' });
     expect(onTool).toHaveBeenCalledWith({ name: 'stock', result: { stock: 3 } });
+    expect(ollamaService.chat.mock.calls.map(([options]) => options.temperature)).toEqual([0, 0.25]);
+    expect(ollamaService.chat.mock.lastCall[0].tools).toBeUndefined();
   });
   it('short-circuits before a second model call', async () => {
     const { ollamaService, run } = setup(); ollamaService.chat.mockResolvedValue(call());
@@ -73,5 +75,34 @@ describe('agent runner', () => {
     expect((await run({ requiredToolCalls: [call().tool_calls[0]] })).toolsUsed).toEqual(['stock']);
     ollamaService.chat.mockReset().mockResolvedValue({ tool_calls: [null] });
     expect((await run({ requiredToolCalls: [call().tool_calls[0]] })).reply).toContain('unsupported');
+  });
+  it('runs tool-free conversations at reply temperature without executing fabricated calls', async () => {
+    const { ollamaService, tools, run } = setup();
+    ollamaService.chat.mockResolvedValue({ content: 'Hello! How can I help with inventory?' });
+    expect(await run({ allowedTools: [], replyTemperature: 0.3, requiredToolCalls: [call().tool_calls[0]] })).toEqual({ reply: 'Hello! How can I help with inventory?', toolsUsed: [] });
+    expect(ollamaService.chat.mock.lastCall[0]).toMatchObject({ temperature: 0.3 }); expect(ollamaService.chat.mock.lastCall[0].tools).toBeUndefined();
+    for (const response of [call(), { content: '' }, {}, { content: '{"tool":"stock"}' }, { content: '```json\n{}\n```' }]) {
+      ollamaService.chat.mockResolvedValue(response); expect((await run({ allowedTools: [] })).reply).toContain('What would you like to check?');
+    }
+    expect(tools.handlers.stock).not.toHaveBeenCalled();
+  });
+  it('honors nonempty allow-lists independently of registered handlers', async () => {
+    const { ollamaService, tools, run } = setup(); ollamaService.chat.mockResolvedValue(call());
+    expect((await run({ allowedTools: ['other'] })).reply).toContain('unsupported'); expect(tools.handlers.stock).not.toHaveBeenCalled();
+    ollamaService.chat.mockReset().mockResolvedValueOnce(call()).mockResolvedValueOnce({ content: 'Grounded' });
+    expect((await run({ allowedTools: ['stock'], toolTemperature: 0.05, replyTemperature: 0.4 })).reply).toBe('Grounded');
+    expect(ollamaService.chat.mock.calls.map(([options]) => options.temperature)).toEqual([0.05, 0.4]);
+  });
+  it('reselects additional tools at tool temperature and never executes reply-pass arguments', async () => {
+    const { ollamaService, tools, run } = setup();
+    ollamaService.chat.mockResolvedValueOnce(call('stock', { id: 1 })).mockResolvedValueOnce(call('stock', { id: 999 }))
+      .mockResolvedValueOnce(call('stock', { id: 2 })).mockResolvedValueOnce({ content: 'Done' });
+    expect((await run()).reply).toBe('Done');
+    expect(tools.handlers.stock.mock.calls.map(([args]) => args.id)).toEqual([1, 2]);
+    expect(ollamaService.chat.mock.calls.map(([options]) => options.temperature)).toEqual([0, 0.25, 0, 0.25]);
+    ollamaService.chat.mockReset().mockResolvedValueOnce(call()).mockResolvedValueOnce(call('bad'));
+    expect((await run()).reply).toContain('unsupported');
+    ollamaService.chat.mockReset().mockResolvedValueOnce(call()).mockResolvedValueOnce(call()).mockResolvedValueOnce({ content: 'Already enough data.' });
+    expect((await run()).reply).toBe('Already enough data.');
   });
 });

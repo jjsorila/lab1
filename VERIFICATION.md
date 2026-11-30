@@ -1,5 +1,16 @@
 # Lab 1 verification
 
+## Natural conversation and split temperatures — 2026-11-30
+
+- Applied the latest plan revision. Greetings, thanks, and assistant identity/capability questions now go to Ollama with `allowedTools: []`, a dedicated conversational prompt, and no prior inventory history. Normal replies are model-written; safe fallback text is reserved for invalid/empty model responses or service failures.
+- Tool-selection requests use temperature **0.0**. Final-reply and conversational requests use **0.25**. Normal inventory turns use one selection and one synthesis call. Reply-pass tool arguments are never executed; if more data is requested, selection repeats at 0.0 within the existing two-round cap. The reusable short-circuit hook still runs before synthesis.
+- Supplier boundary checks default to `{ allowSuppliers: false }` and can be disabled through the injected factories for future agent compositions. Lab 1 still exposes only internal inventory tools and keeps store/wholesale data separate.
+- Natural single-item wording is retained when its identity, SKU, count, currency price, and stock status agree with the tool result and it contains no additional numeric values. Invalid wording, missing products, and aggregate comparisons/listings use deterministic formatting. This validates key inventory fields; lower temperature alone is not a guarantee against model mistakes.
+- Backend suite: **60 tests passed** in 11 files; **100% statements, 99.28% branches, 100% functions, and 100% lines** across measured services. Tests include fabricated tool calls during conversation, independent allow-list enforcement, per-pass temperatures, reply-pass argument rejection, short-circuit behavior, supplier configuration, and incorrect factual replies. `git diff --check` passed.
+- Live REST, SKU search, threshold validation, and boundary checks passed. Four real conversational turns (`hi`, `thanks`, `who are you?`, `what can you do?`) returned model-written replies without tools or prior SKU facts. The final shorter prompt was additionally checked with thanks and identity questions.
+- Live SKU lookup and SKU comparison passed with the existing database: GTA 6 at 3 units / $69.99; Elden Ring higher stock by 22 units and lower price by $10. Lookup and comparison took approximately 32 and 20 seconds on the existing CPU-backed model.
+- The light frontend was untouched and frontend tests were skipped. Temporary verification servers were stopped. No GitHub push was performed.
+
 ## SKU search and greeting revision — 2026-11-30
 
 - Applied the latest plan changes: case-insensitive, escaped name-or-SKU searches via Sequelize `Op.or` / `Op.iLike`; exact SKU resolution in inventory tools; SKU and mixed-identifier comparisons; and rejection of two identifiers for the same product.

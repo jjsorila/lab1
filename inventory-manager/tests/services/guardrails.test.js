@@ -14,13 +14,16 @@ it('keeps only the last eight valid user/assistant messages and caps each', () =
   const clean = service.sanitizeHistory([...messages, ...invalid]); expect(clean).toHaveLength(8); expect(clean[0].content).toBe('4'); expect(clean.at(-1).content).toBe('11');
   expect(service.sanitizeHistory([{ role: 'user', content: 'x'.repeat(1100) }])[0].content).toHaveLength(1000);
 });
-it('intercepts standalone greetings and thanks with an empty tool allow-list', () => {
-  for (const query of ['hi', 'HELLO!', 'hey there', 'good morning', 'good afternoon.', 'good evening', ' \u0000Hi!\n ']) {
-    expect(service.evaluateQuery(query)).toEqual({ reply: expect.stringContaining('Hello!'), allowedTools: [] });
+it('routes greetings, thanks and meta-questions to natural tool-free replies', () => {
+  for (const query of ['hi', 'HELLO!', 'hey there', 'good morning', 'good afternoon.', 'good evening', ' \u0000Hi!\n ', 'thanks', 'Thanks a lot!', 'thank you', 'thank you very much', 'many thanks', 'Who are you?', 'What can you do?', 'what can you help me with', 'how can you help', 'how can you help me', 'tell me about yourself', 'Hello, who are you?', 'What are you capable of?', 'Can you help me?']) {
+    expect(service.evaluateQuery(query)).toEqual({ mode: 'conversation', allowedTools: [], replyTemperature: 0.25 });
+    expect(service.evaluateQuery(query)).not.toHaveProperty('reply');
   }
-  for (const query of ['thanks', 'Thanks a lot!', 'thank you', 'thank you very much', 'many thanks']) {
-    expect(service.evaluateQuery(query)).toEqual({ reply: expect.stringContaining('welcome'), allowedTools: [] });
-  }
+});
+it('makes supplier boundaries configurable without changing inventory tools', () => {
+  const allowed = createGuardrailsService({ allowSuppliers: true }).evaluateQuery('What is supplier stock for GTA 6?');
+  expect(allowed.reply).toBeUndefined(); expect(allowed.allowedTools).toEqual(['get_product_stock']);
+  expect(service.evaluateQuery('What is supplier stock for GTA 6?').allowedTools).toEqual([]);
 });
 it('centralizes domain boundaries and request-specific tool scoping', () => {
   for (const query of ['What is the weather?', 'What is supplier stock for GTA 6?']) expect(service.evaluateQuery(query).allowedTools).toEqual([]);
